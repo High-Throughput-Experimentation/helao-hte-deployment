@@ -35,154 +35,13 @@ from helao.helpers.lib_decorators import sequence
 from helao.helpers.premodels import ExperimentPlanMaker
 
 
-def _ecms_seq_load(p):
-    """New plan with the housekeeping prologue (unload cell, load solid)."""
+def _ecms_seq_series_CA(recirc, cali=False, **p):
+    """Load, then one fill / gas / CA / empty block per (potential, duration)."""
     epm = ExperimentPlanMaker()
     epm.add(
         "ECMS_sub_load_solid_only",
         {"solid_plate_id": p["plate_id"], "solid_sample_no": p["solid_sample_no"]},
     )
-    return epm
-
-
-def _ecms_seq_fill(epm, p, recirc, vacuum=False):
-    """Fill the cell + CO2 baseline 1; recirculation starts unless vacuum
-    (the initiation sequences prevacuum and never start recirculation)."""
-    epm.add(
-        "ECMS_sub_fill",
-        {
-            "recirculation": recirc,
-            "prevacuum": vacuum,
-            "start_recirculation": recirc and not vacuum,
-            **({"liquid_fill_time": p["liquid_fill_time"]} if recirc else {}),
-            **({"vacuum_time": p["vacuum_time"]} if vacuum else {}),
-            "liquid_backward_time": p["liquid_backward_time"],
-            "reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"],
-            "volume_ul_cell_liquid": p["volume_ul_cell_liquid"],
-            # achiving faster equilibrium time with faster CO2 flow rate
-            "CO2equilibrium_duration": p["CO2equilibrium_duration"],
-            "flowrate_sccm": 10.0,
-            "flow_ramp_sccm": p["flow_ramp_sccm"],
-            "MS_baseline_duration": p["MS_baseline_duration_1"],
-        },
-    )
-
-
-def _ecms_seq_gas(epm, p, co2=None, cali=None, ar=None):
-    """Second gas step: CO2 baseline 2 (no flows), 2-gas cali, or 3-gas cali."""
-    if co2 is None:
-        epm.add(
-            "ECMS_sub_headspace_purge_and_CO2baseline",
-            {
-                "CO2equilibrium_duration": 1.0,
-                "flowrate_sccm": p["flowrate_sccm"],
-                "flow_ramp_sccm": p["flow_ramp_sccm"],
-                "MS_baseline_duration": p["MS_baseline_duration_2"],
-            },
-        )
-    elif ar is None:
-        epm.add(
-            "ECMS_sub_cali",
-            {
-                "CO2flowrate_sccm": co2,
-                "Califlowrate_sccm": cali,
-                "MSsignal_quilibrium_time": p["MS_baseline_duration_2"],
-            },
-        )
-    else:
-        epm.add(
-            "ECMS_sub_threegascali",
-            {
-                "CO2flowrate_sccm": co2,
-                "Califlowrate_sccm": cali,
-                "Califlowrate_two_sccm": ar,
-                "MSsignal_quilibrium_time": p["MS_baseline_duration_2"],
-            },
-        )
-
-
-def _ecms_seq_CA(epm, p, potential, time):
-    epm.add(
-        "ECMS_sub_CA",
-        {
-            "WE_potential__V": potential,
-            "WE_versus": p["WE_versus"],
-            "OCV_duration__s": p["OCV_duration__s"],
-            "ref_type": p["ref_type"],
-            "pH": p["pH"],
-            "ref_offset__V": p["ref_offset__V"],
-            "CA_duration_sec": time,
-            "SampleRate": p["SampleRate"],
-            "IErange": p["IErange"],
-            "MS_equilibrium_time": p["MS_equilibrium_time"],
-        },
-    )
-
-
-def _ecms_seq_CV(epm, p, scanrate):
-    """One CV. With WE_versus "ocv", the sequence's first CV is preceded by one
-    ECMS_sub_OCV and every CV takes previous_ocv__V from its result."""
-    ocv = resolve_we_versus(p["WE_versus"]) == "ocv"
-    if ocv and not any(
-        e.experiment_name == "ECMS_sub_OCV" for e in epm.planned_experiments
-    ):
-        epm.add(
-            "ECMS_sub_OCV",
-            {
-                "OCV_duration__s": p["OCV_duration__s"],
-                "OCV_acquisition_period__s": p["OCV_acquisition_period__s"],
-            },
-        )
-    epm.add(
-        "ECMS_sub_CV",
-        {
-            "WE_versus": p["WE_versus"],
-            "ref_type": p["ref_type"],
-            "ref_offset__V": p["ref_offset"],
-            "pH": p["pH"],
-            "WE_potential_init__V": p["WE_potential_init__V"],
-            "WE_potential_apex1__V": p["WE_potential_apex1__V"],
-            "WE_potential_apex2__V": p["WE_potential_apex2__V"],
-            "WE_potential_final__V": p["WE_potential_final__V"],
-            "ScanRate_V_s": scanrate,
-            "Cycles": p["Cycles"],
-            "SampleRate": p["SampleRate"],
-            "IErange": p["IErange"],
-            "MS_equilibrium_time": p["MS_equilibrium_time"],
-        },
-        from_global_exp_params=(
-            {"Ewe_V__mean_final": "previous_ocv__V"} if ocv else {}
-        ),
-    )
-
-
-def _ecms_seq_drain(epm, p, recirc):
-    """Stop recirculation, return to normal state, drain (+ rinse if recirc)."""
-    epm.add(
-        "ECMS_sub_empty_cell",
-        {
-            "recirculation": recirc,
-            "stop_recirculation": recirc,
-            "liquid_drain_time": p["liquid_drain_time"],
-            **(
-                {
-                    "cleaning_times": p["cleaning_times"],
-                    "tube_clear_time": p["tube_clear_time"],
-                    "liquid_fill_time": p["liquid_fill_time"] + 1.0,
-                    "volume_ul_cell_liquid": p["volume_ul_cell_liquid"],
-                    "liquid_backward_time": p["liquid_backward_time"],
-                    "reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"],
-                }
-                if recirc
-                else {}
-            ),
-        },
-    )
-
-
-def _ecms_seq_series_CA(recirc, cali=False, **p):
-    """One fill/gas/CA/drain block per (potential, duration) pair."""
-    epm = _ecms_seq_load(p)
     for cycle, (potential, time) in enumerate(
         zip(p["WE_potential__V"], p["CA_duration_sec"])
     ):
@@ -192,45 +51,218 @@ def _ecms_seq_series_CA(recirc, cali=False, **p):
             f" ... cycle {cycle} duration:",
             time,
         )
-        _ecms_seq_fill(epm, p, recirc)
+        epm.add(
+            "ECMS_sub_fill",
+            {
+                "recirculation": recirc,
+                "start_recirculation": recirc,
+                **({"liquid_fill_time": p["liquid_fill_time"]} if recirc else {}),
+                "liquid_backward_time": p["liquid_backward_time"],
+                "reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"],
+                "volume_ul_cell_liquid": p["volume_ul_cell_liquid"],
+                "CO2equilibrium_duration": p["CO2equilibrium_duration"],
+                "flowrate_sccm": 10.0,  # faster CO2 flow, faster equilibrium
+                "flow_ramp_sccm": p["flow_ramp_sccm"],
+                "MS_baseline_duration": p["MS_baseline_duration_1"],
+            },
+        )
         if cali:
-            _ecms_seq_gas(
-                epm,
-                p,
-                p["CO2flowrate_sccm"],
-                p["Califlowrate_sccm_O2"],
-                p["califlowrate_sccm_Ar"],
+            epm.add(
+                "ECMS_sub_threegascali",
+                {
+                    "CO2flowrate_sccm": p["CO2flowrate_sccm"],
+                    "Califlowrate_sccm": p["Califlowrate_sccm_O2"],
+                    "Califlowrate_two_sccm": p["califlowrate_sccm_Ar"],
+                    "MSsignal_quilibrium_time": p["MS_baseline_duration_2"],
+                },
             )
         else:
-            _ecms_seq_gas(epm, p)
-        _ecms_seq_CA(epm, p, potential, time)
-        _ecms_seq_drain(epm, p, recirc)
+            epm.add(
+                "ECMS_sub_headspace_purge_and_CO2baseline",
+                {
+                    "CO2equilibrium_duration": 1.0,
+                    "flowrate_sccm": p["flowrate_sccm"],
+                    "flow_ramp_sccm": p["flow_ramp_sccm"],
+                    "MS_baseline_duration": p["MS_baseline_duration_2"],
+                },
+            )
+        epm.add(
+            "ECMS_sub_CA",
+            {
+                "WE_potential__V": potential,
+                "WE_versus": p["WE_versus"],
+                "OCV_duration__s": p["OCV_duration__s"],
+                "ref_type": p["ref_type"],
+                "pH": p["pH"],
+                "ref_offset__V": p["ref_offset__V"],
+                "CA_duration_sec": time,
+                "SampleRate": p["SampleRate"],
+                "IErange": p["IErange"],
+                "MS_equilibrium_time": p["MS_equilibrium_time"],
+            },
+        )
+        epm.add(
+            "ECMS_sub_empty_cell",
+            {
+                "recirculation": recirc,
+                "stop_recirculation": recirc,
+                "liquid_drain_time": p["liquid_drain_time"],
+                **(
+                    {
+                        "tube_clear_time": p["tube_clear_time"],
+                        "cleaning_times": p["cleaning_times"],
+                        "liquid_fill_time": p["liquid_fill_time"] + 1.0,
+                        "volume_ul_cell_liquid": p["volume_ul_cell_liquid"],
+                        "liquid_backward_time": p["liquid_backward_time"],
+                        "reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"],
+                    }
+                    if recirc
+                    else {}
+                ),
+            },
+        )
     return epm.planned_experiments
 
 
 def _ecms_seq_repeat_CV(recirc, cali=False, **p):
-    """num_repeats fill/gas/2xCV/drain blocks."""
-    epm = _ecms_seq_load(p)
-    for _ in range(p["num_repeats"]):
-        _ecms_seq_fill(epm, p, recirc)
+    """Load, then num_repeats fill / gas / 2 CVs / empty blocks. With WE_versus "ocv"
+    one ECMS_sub_OCV precedes the first CV and every CV is offset by its result."""
+    ocv = resolve_we_versus(p["WE_versus"]) == "ocv"
+    epm = ExperimentPlanMaker()
+    epm.add(
+        "ECMS_sub_load_solid_only",
+        {"solid_plate_id": p["plate_id"], "solid_sample_no": p["solid_sample_no"]},
+    )
+    for i in range(p["num_repeats"]):
+        epm.add(
+            "ECMS_sub_fill",
+            {
+                "recirculation": recirc,
+                "start_recirculation": recirc,
+                **({"liquid_fill_time": p["liquid_fill_time"]} if recirc else {}),
+                "liquid_backward_time": p["liquid_backward_time"],
+                "reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"],
+                "volume_ul_cell_liquid": p["volume_ul_cell_liquid"],
+                "CO2equilibrium_duration": p["CO2equilibrium_duration"],
+                "flowrate_sccm": 10.0,  # faster CO2 flow, faster equilibrium
+                "flow_ramp_sccm": p["flow_ramp_sccm"],
+                "MS_baseline_duration": p["MS_baseline_duration_1"],
+            },
+        )
         if cali:
-            _ecms_seq_gas(epm, p, p["CO2flowrate_sccm"], p["Califlowrate_sccm"])
+            epm.add(
+                "ECMS_sub_cali",
+                {
+                    "CO2flowrate_sccm": p["CO2flowrate_sccm"],
+                    "Califlowrate_sccm": p["Califlowrate_sccm"],
+                    "MSsignal_quilibrium_time": p["MS_baseline_duration_2"],
+                },
+            )
         else:
-            _ecms_seq_gas(epm, p)
-        _ecms_seq_CV(epm, p, p["ScanRate_V_s_1"])
-        _ecms_seq_CV(epm, p, p["ScanRate_V_s_2"])
-        _ecms_seq_drain(epm, p, recirc)
+            epm.add(
+                "ECMS_sub_headspace_purge_and_CO2baseline",
+                {
+                    "CO2equilibrium_duration": 1.0,
+                    "flowrate_sccm": p["flowrate_sccm"],
+                    "flow_ramp_sccm": p["flow_ramp_sccm"],
+                    "MS_baseline_duration": p["MS_baseline_duration_2"],
+                },
+            )
+        if ocv and i == 0:
+            epm.add(
+                "ECMS_sub_OCV",
+                {
+                    "OCV_duration__s": p["OCV_duration__s"],
+                    "OCV_acquisition_period__s": p["OCV_acquisition_period__s"],
+                },
+            )
+        for scanrate in (p["ScanRate_V_s_1"], p["ScanRate_V_s_2"]):
+            epm.add(
+                "ECMS_sub_CV",
+                {
+                    "WE_versus": p["WE_versus"],
+                    "ref_type": p["ref_type"],
+                    "ref_offset__V": p["ref_offset"],
+                    "pH": p["pH"],
+                    "WE_potential_init__V": p["WE_potential_init__V"],
+                    "WE_potential_apex1__V": p["WE_potential_apex1__V"],
+                    "WE_potential_apex2__V": p["WE_potential_apex2__V"],
+                    "WE_potential_final__V": p["WE_potential_final__V"],
+                    "ScanRate_V_s": scanrate,
+                    "Cycles": p["Cycles"],
+                    "SampleRate": p["SampleRate"],
+                    "IErange": p["IErange"],
+                    "MS_equilibrium_time": p["MS_equilibrium_time"],
+                },
+                from_global_exp_params=(
+                    {"Ewe_V__mean_final": "previous_ocv__V"} if ocv else {}
+                ),
+            )
+        epm.add(
+            "ECMS_sub_empty_cell",
+            {
+                "recirculation": recirc,
+                "stop_recirculation": recirc,
+                "liquid_drain_time": p["liquid_drain_time"],
+                **(
+                    {
+                        "tube_clear_time": p["tube_clear_time"],
+                        "cleaning_times": p["cleaning_times"],
+                        "liquid_fill_time": p["liquid_fill_time"] + 1.0,
+                        "volume_ul_cell_liquid": p["volume_ul_cell_liquid"],
+                        "liquid_backward_time": p["liquid_backward_time"],
+                        "reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"],
+                    }
+                    if recirc
+                    else {}
+                ),
+            },
+        )
     return epm.planned_experiments
 
 
 def _ecms_seq_initiation(recirc, cali=False, ecsa=False, **p):
     """Cell setup: load, prevacuum, fill, two baselines/cali, optional ECSA CVs."""
-    epm = _ecms_seq_load(p)
-    _ecms_seq_fill(epm, p, recirc, vacuum=True)
+    epm = ExperimentPlanMaker()
+    epm.add(
+        "ECMS_sub_load_solid_only",
+        {"solid_plate_id": p["plate_id"], "solid_sample_no": p["solid_sample_no"]},
+    )
+    epm.add(
+        "ECMS_sub_fill",
+        {
+            "recirculation": recirc,
+            "prevacuum": True,
+            "vacuum_time": p["vacuum_time"],
+            **({"liquid_fill_time": p["liquid_fill_time"]} if recirc else {}),
+            "liquid_backward_time": p["liquid_backward_time"],
+            "reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"],
+            "volume_ul_cell_liquid": p["volume_ul_cell_liquid"],
+            "CO2equilibrium_duration": p["CO2equilibrium_duration"],
+            "flowrate_sccm": 10.0,  # faster CO2 flow, faster equilibrium
+            "flow_ramp_sccm": p["flow_ramp_sccm"],
+            "MS_baseline_duration": p["MS_baseline_duration_1"],
+        },
+    )
     if cali:
-        _ecms_seq_gas(epm, p, p["CO2flowrate_sccm"], p["Califlowrate_sccm"])
+        epm.add(
+            "ECMS_sub_cali",
+            {
+                "CO2flowrate_sccm": p["CO2flowrate_sccm"],
+                "Califlowrate_sccm": p["Califlowrate_sccm"],
+                "MSsignal_quilibrium_time": p["MS_baseline_duration_2"],
+            },
+        )
     else:
-        _ecms_seq_gas(epm, p)
+        epm.add(
+            "ECMS_sub_headspace_purge_and_CO2baseline",
+            {
+                "CO2equilibrium_duration": 1.0,
+                "flowrate_sccm": p["flowrate_sccm"],
+                "flow_ramp_sccm": p["flow_ramp_sccm"],
+                "MS_baseline_duration": p["MS_baseline_duration_2"],
+            },
+        )
     if ecsa:
         if p["versus_OCV"] or resolve_we_versus(p["WE_versus"]) == "ocv":
             epm.add(
@@ -828,14 +860,81 @@ def ECMS_CV_recirculation_mixedreactant(
     Returns:
         List of planned experiments to dispatch.
     """
-
-    p = locals()
-    epm = _ecms_seq_load(p)
-    _ecms_seq_fill(epm, p, recirc=True)
-    for CO2flowrate, Califlowrate in zip(CO2flowrate_sccm, Califlowrate_sccm):
-        _ecms_seq_gas(epm, p, CO2flowrate, Califlowrate)
-        _ecms_seq_CV(epm, p, ScanRate_V_s_1)
-    _ecms_seq_drain(epm, p, recirc=True)
+    ocv = resolve_we_versus(WE_versus) == "ocv"
+    epm = ExperimentPlanMaker()
+    epm.add(
+        "ECMS_sub_load_solid_only",
+        {"solid_plate_id": plate_id, "solid_sample_no": solid_sample_no},
+    )
+    epm.add(
+        "ECMS_sub_fill",
+        {
+            "recirculation": True,
+            "start_recirculation": True,
+            "liquid_fill_time": liquid_fill_time,
+            "liquid_backward_time": liquid_backward_time,
+            "reservoir_liquid_sample_no": reservoir_liquid_sample_no,
+            "volume_ul_cell_liquid": volume_ul_cell_liquid,
+            "CO2equilibrium_duration": CO2equilibrium_duration,
+            "flowrate_sccm": 10.0,  # faster CO2 flow, faster equilibrium
+            "flow_ramp_sccm": flow_ramp_sccm,
+            "MS_baseline_duration": MS_baseline_duration_1,
+        },
+    )
+    for i, (CO2flowrate, Califlowrate) in enumerate(
+        zip(CO2flowrate_sccm, Califlowrate_sccm)
+    ):
+        epm.add(
+            "ECMS_sub_cali",
+            {
+                "CO2flowrate_sccm": CO2flowrate,
+                "Califlowrate_sccm": Califlowrate,
+                "MSsignal_quilibrium_time": MS_baseline_duration_2,
+            },
+        )
+        if ocv and i == 0:
+            epm.add(
+                "ECMS_sub_OCV",
+                {
+                    "OCV_duration__s": OCV_duration__s,
+                    "OCV_acquisition_period__s": OCV_acquisition_period__s,
+                },
+            )
+        epm.add(
+            "ECMS_sub_CV",
+            {
+                "WE_versus": WE_versus,
+                "ref_type": ref_type,
+                "ref_offset__V": ref_offset,
+                "pH": pH,
+                "WE_potential_init__V": WE_potential_init__V,
+                "WE_potential_apex1__V": WE_potential_apex1__V,
+                "WE_potential_apex2__V": WE_potential_apex2__V,
+                "WE_potential_final__V": WE_potential_final__V,
+                "ScanRate_V_s": ScanRate_V_s_1,
+                "Cycles": Cycles,
+                "SampleRate": SampleRate,
+                "IErange": IErange,
+                "MS_equilibrium_time": MS_equilibrium_time,
+            },
+            from_global_exp_params=(
+                {"Ewe_V__mean_final": "previous_ocv__V"} if ocv else {}
+            ),
+        )
+    epm.add(
+        "ECMS_sub_empty_cell",
+        {
+            "recirculation": True,
+            "stop_recirculation": True,
+            "liquid_drain_time": liquid_drain_time,
+            "tube_clear_time": tube_clear_time,
+            "cleaning_times": cleaning_times,
+            "liquid_fill_time": liquid_fill_time + 1.0,
+            "volume_ul_cell_liquid": volume_ul_cell_liquid,
+            "liquid_backward_time": liquid_backward_time,
+            "reservoir_liquid_sample_no": reservoir_liquid_sample_no,
+        },
+    )
     return epm.planned_experiments
 
 
@@ -1093,9 +1192,11 @@ def ECMS_series_CA_recirculation_mixedgas_comp(
     Returns:
         List of planned experiments to dispatch.
     """
-
-    p = locals()
-    epm = _ecms_seq_load(p)
+    epm = ExperimentPlanMaker()
+    epm.add(
+        "ECMS_sub_load_solid_only",
+        {"solid_plate_id": plate_id, "solid_sample_no": solid_sample_no},
+    )
     for cycle, (CO2flow, Califlow) in enumerate(
         zip(CO2flowrate_sccm, Califlowrate_sccm)
     ):
@@ -1105,10 +1206,58 @@ def ECMS_series_CA_recirculation_mixedgas_comp(
             f" ... cycle {cycle} cali flow (sccm):",
             Califlow,
         )
-        _ecms_seq_fill(epm, p, recirc=True)
-        _ecms_seq_gas(epm, p, CO2flow, Califlow)
-        _ecms_seq_CA(epm, p, WE_potential__V, CA_duration_sec)
-        _ecms_seq_drain(epm, p, recirc=True)
+        epm.add(
+            "ECMS_sub_fill",
+            {
+                "recirculation": True,
+                "start_recirculation": True,
+                "liquid_fill_time": liquid_fill_time,
+                "liquid_backward_time": liquid_backward_time,
+                "reservoir_liquid_sample_no": reservoir_liquid_sample_no,
+                "volume_ul_cell_liquid": volume_ul_cell_liquid,
+                "CO2equilibrium_duration": CO2equilibrium_duration,
+                "flowrate_sccm": 10.0,  # faster CO2 flow, faster equilibrium
+                "flow_ramp_sccm": flow_ramp_sccm,
+                "MS_baseline_duration": MS_baseline_duration_1,
+            },
+        )
+        epm.add(
+            "ECMS_sub_cali",
+            {
+                "CO2flowrate_sccm": CO2flow,
+                "Califlowrate_sccm": Califlow,
+                "MSsignal_quilibrium_time": MS_baseline_duration_2,
+            },
+        )
+        epm.add(
+            "ECMS_sub_CA",
+            {
+                "WE_potential__V": WE_potential__V,
+                "WE_versus": WE_versus,
+                "OCV_duration__s": OCV_duration__s,
+                "ref_type": ref_type,
+                "pH": pH,
+                "ref_offset__V": ref_offset__V,
+                "CA_duration_sec": CA_duration_sec,
+                "SampleRate": SampleRate,
+                "IErange": IErange,
+                "MS_equilibrium_time": MS_equilibrium_time,
+            },
+        )
+        epm.add(
+            "ECMS_sub_empty_cell",
+            {
+                "recirculation": True,
+                "stop_recirculation": True,
+                "liquid_drain_time": liquid_drain_time,
+                "tube_clear_time": tube_clear_time,
+                "cleaning_times": cleaning_times,
+                "liquid_fill_time": liquid_fill_time + 1.0,
+                "volume_ul_cell_liquid": volume_ul_cell_liquid,
+                "liquid_backward_time": liquid_backward_time,
+                "reservoir_liquid_sample_no": reservoir_liquid_sample_no,
+            },
+        )
     return epm.planned_experiments
 
 
@@ -1176,9 +1325,11 @@ def ECMS_series_CA_recirculation_mixedthreereactant(
     Returns:
         List of planned experiments to dispatch.
     """
-
-    p = locals()
-    epm = _ecms_seq_load(p)
+    epm = ExperimentPlanMaker()
+    epm.add(
+        "ECMS_sub_load_solid_only",
+        {"solid_plate_id": plate_id, "solid_sample_no": solid_sample_no},
+    )
     for cycle, (potential, time) in enumerate(zip(WE_potential__V, CA_duration_sec)):
         print(
             f" ... cycle {cycle} potential:",
@@ -1189,10 +1340,59 @@ def ECMS_series_CA_recirculation_mixedthreereactant(
         for CO2_flow, O2_flow, Ar_flow in zip(
             CO2flowrate_sccm, Califlowrate_sccm, Califlowrate_two_sccm
         ):
-            _ecms_seq_fill(epm, p, recirc=True)
-            _ecms_seq_gas(epm, p, CO2_flow, O2_flow, Ar_flow)
-            _ecms_seq_CA(epm, p, potential, time)
-            _ecms_seq_drain(epm, p, recirc=True)
+            epm.add(
+                "ECMS_sub_fill",
+                {
+                    "recirculation": True,
+                    "start_recirculation": True,
+                    "liquid_fill_time": liquid_fill_time,
+                    "liquid_backward_time": liquid_backward_time,
+                    "reservoir_liquid_sample_no": reservoir_liquid_sample_no,
+                    "volume_ul_cell_liquid": volume_ul_cell_liquid,
+                    "CO2equilibrium_duration": CO2equilibrium_duration,
+                    "flowrate_sccm": 10.0,  # faster CO2 flow, faster equilibrium
+                    "flow_ramp_sccm": flow_ramp_sccm,
+                    "MS_baseline_duration": MS_baseline_duration_1,
+                },
+            )
+            epm.add(
+                "ECMS_sub_threegascali",
+                {
+                    "CO2flowrate_sccm": CO2_flow,
+                    "Califlowrate_sccm": O2_flow,
+                    "Califlowrate_two_sccm": Ar_flow,
+                    "MSsignal_quilibrium_time": MS_baseline_duration_2,
+                },
+            )
+            epm.add(
+                "ECMS_sub_CA",
+                {
+                    "WE_potential__V": potential,
+                    "WE_versus": WE_versus,
+                    "OCV_duration__s": OCV_duration__s,
+                    "ref_type": ref_type,
+                    "pH": pH,
+                    "ref_offset__V": ref_offset__V,
+                    "CA_duration_sec": time,
+                    "SampleRate": SampleRate,
+                    "IErange": IErange,
+                    "MS_equilibrium_time": MS_equilibrium_time,
+                },
+            )
+            epm.add(
+                "ECMS_sub_empty_cell",
+                {
+                    "recirculation": True,
+                    "stop_recirculation": True,
+                    "liquid_drain_time": liquid_drain_time,
+                    "tube_clear_time": tube_clear_time,
+                    "cleaning_times": cleaning_times,
+                    "liquid_fill_time": liquid_fill_time + 1.0,
+                    "volume_ul_cell_liquid": volume_ul_cell_liquid,
+                    "liquid_backward_time": liquid_backward_time,
+                    "reservoir_liquid_sample_no": reservoir_liquid_sample_no,
+                },
+            )
     return epm.planned_experiments
 
 
@@ -1259,12 +1459,35 @@ def ECMS_series_pulseCA(
     Returns:
         List of planned experiments to dispatch.
     """
-
-    p = locals()
-    epm = _ecms_seq_load(p)
+    epm = ExperimentPlanMaker()
+    epm.add(
+        "ECMS_sub_load_solid_only",
+        {"solid_plate_id": plate_id, "solid_sample_no": solid_sample_no},
+    )
     for potential in WE_pulsepotential__V:
-        _ecms_seq_fill(epm, p, recirc=False)
-        _ecms_seq_gas(epm, p)
+        epm.add(
+            "ECMS_sub_fill",
+            {
+                "recirculation": False,
+                "start_recirculation": False,
+                "liquid_backward_time": liquid_backward_time,
+                "reservoir_liquid_sample_no": reservoir_liquid_sample_no,
+                "volume_ul_cell_liquid": volume_ul_cell_liquid,
+                "CO2equilibrium_duration": CO2equilibrium_duration,
+                "flowrate_sccm": 10.0,  # faster CO2 flow, faster equilibrium
+                "flow_ramp_sccm": flow_ramp_sccm,
+                "MS_baseline_duration": MS_baseline_duration_1,
+            },
+        )
+        epm.add(
+            "ECMS_sub_headspace_purge_and_CO2baseline",
+            {
+                "CO2equilibrium_duration": 1.0,
+                "flowrate_sccm": flowrate_sccm,
+                "flow_ramp_sccm": flow_ramp_sccm,
+                "MS_baseline_duration": MS_baseline_duration_2,
+            },
+        )
         epm.add(
             "ECMS_sub_pulseCA",
             {
@@ -1278,7 +1501,14 @@ def ECMS_series_pulseCA(
                 "run_OCV": run_OCV,
             },
         )
-        _ecms_seq_drain(epm, p, recirc=False)
+        epm.add(
+            "ECMS_sub_empty_cell",
+            {
+                "recirculation": False,
+                "stop_recirculation": False,
+                "liquid_drain_time": liquid_drain_time,
+            },
+        )
     return epm.planned_experiments
 
 
