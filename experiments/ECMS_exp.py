@@ -1189,13 +1189,37 @@ def ECMS_sub_final_clean_cell(
     return apm.planned_actions
 
 
+def _load_caligas(apm, caligas_sample_no: int) -> None:
+    """Record the calibration cylinder: load and unload its GasSample.
+
+    The load action's samples_in carries the full sample (chemical,
+    partial_molarity, supplier, lot_number) into the record. The plain unload
+    empties the position for the next calibration and does not destroy the gas.
+    0 records nothing.
+    """
+    if not caligas_sample_no:
+        return
+    apm.add(
+        SAMPLE_server,
+        "archive_custom_load",
+        {
+            "custom": "caligas",
+            "load_sample_in": GasSample(
+                sample_no=caligas_sample_no, machine_name=ORCH_HOST
+            ).model_dump(),
+        },
+    )
+    apm.add(SAMPLE_server, "archive_custom_unload", {"custom": "caligas"})
+
+
 # used for when calibration gas is connected to first MFC_caligas"
-@experiment(version=1)
+@experiment(version=2)
 def ECMS_sub_cali(
     CO2flowrate_sccm: float = 20.0,
     Califlowrate_sccm: float = 0.0,
     flow_ramp_sccm: float = 0,
     MSsignal_quilibrium_time: float = 300,
+    caligas_sample_no: int = 0,
 ) -> list:
     """Set CO2 and calibration-gas MFC flow rates and wait for the MS to equilibrate.
 
@@ -1204,6 +1228,10 @@ def ECMS_sub_cali(
         Califlowrate_sccm: Calibration-gas flow rate (sccm).
         flow_ramp_sccm: MFC ramp rate (sccm/s).
         MSsignal_quilibrium_time: Equilibration wait (s).
+        caligas_sample_no: GasSample number of the calibration cylinder
+            (register a cylinder with ``create_gas_sample``: one ``chemical``
+            per constituent, balance gas included, ``partial_molarity`` as the
+            percent by volume, e.g. ``"5"``). 0 records no cylinder.
 
     Returns:
         List of planned actions for the orchestrator.
@@ -1212,17 +1240,19 @@ def ECMS_sub_cali(
     _ecms_mfc(apm, "CO2", CO2flowrate_sccm, flow_ramp_sccm)
     apm.add(NI_server, "gasvalve", {"gasvalve": "7", "on": 1})
     _ecms_mfc(apm, "Caligas", Califlowrate_sccm, flow_ramp_sccm)
+    _load_caligas(apm, caligas_sample_no)
     apm.add(ORCH_server, "wait", {"waittime": MSsignal_quilibrium_time})
     return apm.planned_actions
 
 
 # used for when calibration gas is connected to second MFC_Caligassecond"
-@experiment(version=2)
+@experiment(version=3)
 def ECMS_sub_cali_second(
     CO2flowrate_sccm: float = 20.0,
     Califlowrate_sccm: float = 0.0,
     flow_ramp_sccm: float = 0,
     MSsignal_quilibrium_time: float = 300,
+    caligas_sample_no: int = 0,
 ) -> list:
     """Set CO2 and calibration-gas MFC flow rates and wait for the MS to equilibrate.
 
@@ -1231,6 +1261,10 @@ def ECMS_sub_cali_second(
         Califlowrate_sccm: Calibration-gas flow rate (sccm).
         flow_ramp_sccm: MFC ramp rate (sccm/s).
         MSsignal_quilibrium_time: Equilibration wait (s).
+        caligas_sample_no: GasSample number of the calibration cylinder
+            (register a cylinder with ``create_gas_sample``: one ``chemical``
+            per constituent, balance gas included, ``partial_molarity`` as the
+            percent by volume, e.g. ``"5"``). 0 records no cylinder.
 
     Returns:
         List of planned actions for the orchestrator.
@@ -1239,6 +1273,7 @@ def ECMS_sub_cali_second(
     _ecms_mfc(apm, "CO2", CO2flowrate_sccm, flow_ramp_sccm)
     apm.add(NI_server, "gasvalve", {"gasvalve": "7", "on": 1})
     _ecms_mfc(apm, "Caligassecond", Califlowrate_sccm, flow_ramp_sccm)
+    _load_caligas(apm, caligas_sample_no)
     apm.add(ORCH_server, "wait", {"waittime": MSsignal_quilibrium_time})
     return apm.planned_actions
 

@@ -348,6 +348,7 @@ def _ecms_seq_MS_calibration(recirc, second=False, **p):
                     "CO2flowrate_sccm": co2gas,
                     "Califlowrate_sccm": caligas,
                     "MSsignal_quilibrium_time": wait,
+                    "caligas_sample_no": p["caligas_sample_no"],
                 },
             )
         else:
@@ -357,6 +358,7 @@ def _ecms_seq_MS_calibration(recirc, second=False, **p):
                     "CO2flowrate_sccm": co2gas,
                     "Califlowrate_sccm": caligas,
                     "MSsignal_quilibrium_time": wait,
+                    "caligas_sample_no": p["caligas_sample_no"],
                 },
             )
     epm.add(
@@ -1512,7 +1514,7 @@ def ECMS_series_pulseCA(
     return epm.planned_experiments
 
 
-@sequence(version=3)
+@sequence(version=4)
 def ECMS_MS_calibration_recirculation(
     reservoir_liquid_sample_no: int = 2,
     liquid_fill_time: float = 15,
@@ -1528,6 +1530,7 @@ def ECMS_MS_calibration_recirculation(
     MSsignal_quilibrium_time: float = 300,
     liquid_drain_time: float = 60.0,
     tube_clear_time: float = 20,
+    caligas_sample_no: int = 0,
 ) -> list:
     """Calibrate the mass spec in the recirculating ECMS configuration.
 
@@ -1548,6 +1551,7 @@ def ECMS_MS_calibration_recirculation(
         MSsignal_quilibrium_time: Mass-spec signal equilibration time (s).
         liquid_drain_time: Duration of the liquid drain (s).
         tube_clear_time: Duration to clear the tube (s).
+        caligas_sample_no: GasSample number of the calibration cylinder; 0 records none.
 
     Returns:
         List of planned experiments to dispatch.
@@ -1556,7 +1560,7 @@ def ECMS_MS_calibration_recirculation(
 
 
 # used for when calibration gas is connected to first MFC_Caligas"
-@sequence(version=2)
+@sequence(version=3)
 def ECMS_MS_calibration(
     reservoir_liquid_sample_no: int = 2,
     volume_ul_cell_liquid: float = 600,
@@ -1570,6 +1574,7 @@ def ECMS_MS_calibration(
     MSsignal_quilibrium_time_initial: float = 480,
     MSsignal_quilibrium_time: float = 300,
     liquid_drain_time: float = 60.0,
+    caligas_sample_no: int = 0,
 ) -> list:
     """Calibrate the mass spec in the non-recirculating configuration.
 
@@ -1588,6 +1593,7 @@ def ECMS_MS_calibration(
         MSsignal_quilibrium_time_initial: Initial mass-spec signal equilibration time (s).
         MSsignal_quilibrium_time: Mass-spec signal equilibration time (s).
         liquid_drain_time: Duration of the liquid drain (s).
+        caligas_sample_no: GasSample number of the calibration cylinder; 0 records none.
 
     Returns:
         List of planned experiments to dispatch.
@@ -1596,7 +1602,7 @@ def ECMS_MS_calibration(
 
 
 # used for when calibration gas is connected to second MFC_Caligassecond"
-@sequence(version=2)
+@sequence(version=3)
 def ECMS_MS_calibration_second(
     reservoir_liquid_sample_no: int = 2,
     volume_ul_cell_liquid: float = 600,
@@ -1610,6 +1616,7 @@ def ECMS_MS_calibration_second(
     MSsignal_quilibrium_time_initial: float = 480,
     MSsignal_quilibrium_time: float = 300,
     liquid_drain_time: float = 60.0,
+    caligas_sample_no: int = 0,
 ) -> list:
     """Calibrate the mass spec in the non-recirculating configuration.
 
@@ -1628,6 +1635,7 @@ def ECMS_MS_calibration_second(
         MSsignal_quilibrium_time_initial: Initial mass-spec signal equilibration time (s).
         MSsignal_quilibrium_time: Mass-spec signal equilibration time (s).
         liquid_drain_time: Duration of the liquid drain (s).
+        caligas_sample_no: GasSample number of the calibration cylinder; 0 records none.
 
     Returns:
         List of planned experiments to dispatch.

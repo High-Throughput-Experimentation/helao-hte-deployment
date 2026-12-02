@@ -99,6 +99,7 @@ servers:
       positions:
         custom:
           cell1_we: cell
+          caligas: reservoir
   VIS:
     host: hte-ecms-03.htejcap.caltech.edu
     port: 5001
