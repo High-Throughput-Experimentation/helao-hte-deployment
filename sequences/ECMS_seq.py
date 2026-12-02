@@ -1552,6 +1552,9 @@ def ECMS_MS_calibration_recirculation(
         liquid_drain_time: Duration of the liquid drain (s).
         tube_clear_time: Duration to clear the tube (s).
         caligas_sample_no: GasSample number of the calibration cylinder; 0 records none.
+            Composition convention: see ``ECMS_sub_cali`` (register the cylinder with
+            ``create_gas_sample``; ``partial_molarity`` = percent by volume, one entry
+            per chemical, balance included).
 
     Returns:
         List of planned experiments to dispatch.
@@ -1594,6 +1597,9 @@ def ECMS_MS_calibration(
         MSsignal_quilibrium_time: Mass-spec signal equilibration time (s).
         liquid_drain_time: Duration of the liquid drain (s).
         caligas_sample_no: GasSample number of the calibration cylinder; 0 records none.
+            Composition convention: see ``ECMS_sub_cali`` (register the cylinder with
+            ``create_gas_sample``; ``partial_molarity`` = percent by volume, one entry
+            per chemical, balance included).
 
     Returns:
         List of planned experiments to dispatch.
@@ -1636,6 +1642,9 @@ def ECMS_MS_calibration_second(
         MSsignal_quilibrium_time: Mass-spec signal equilibration time (s).
         liquid_drain_time: Duration of the liquid drain (s).
         caligas_sample_no: GasSample number of the calibration cylinder; 0 records none.
+            Composition convention: see ``ECMS_sub_cali`` (register the cylinder with
+            ``create_gas_sample``; ``partial_molarity`` = percent by volume, one entry
+            per chemical, balance included).
 
     Returns:
         List of planned experiments to dispatch.

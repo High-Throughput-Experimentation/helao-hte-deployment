@@ -1196,6 +1196,10 @@ def _load_caligas(apm, caligas_sample_no: int) -> None:
     partial_molarity, supplier, lot_number) into the record. The plain unload
     empties the position for the next calibration and does not destroy the gas.
     0 records nothing.
+
+    Rollout: adding the ``caligas`` custom position resets the SAMPLE server's saved
+    custom positions once, on its first restart after this change. Unload or check
+    ``cell1_we`` (or any other loaded custom position) before restarting.
     """
     if not caligas_sample_no:
         return
