@@ -100,6 +100,9 @@ class Aligner:
         self.config_dict = self.vis.server_cfg.get("params", {})
         self.dataAPI = HTEPlateAPI()
         self.motorpos_q = asyncio.Queue()
+        # Built on the server loop (ui_host.on_loop_thread); Bokeh 3.10 runs
+        # widget callbacks in executor threads, so coroutines hop back here.
+        self.loop = asyncio.get_running_loop()
 
         # flag to check if we actual should align
 
@@ -138,11 +141,25 @@ class Aligner:
         self.IOtask = asyncio.create_task(self.IOloop_aligner())
         self.vis.doc.on_session_destroyed(self.cleanup_session)
 
+    def _spawn(self, coro):
+        """Run ``coro`` on the server loop from any thread; log its failure.
+
+        Widget callbacks run in Bokeh's executor threads, where
+        ``asyncio.gather`` raises (no event loop) and drops the coroutine.
+        """
+        fut = asyncio.run_coroutine_threadsafe(coro, self.loop)
+        fut.add_done_callback(
+            lambda f: f.cancelled()
+            or f.exception() is None
+            or LOGGER.error("aligner task failed", exc_info=f.exception())
+        )
+        return fut
+
     def cleanup_session(self, session_context):
         """Stop the IO loop when the Bokeh session ends."""
         LOGGER.info("Aligner Bokeh session closed")
         self.IOloop_run = False
-        self.IOtask.cancel()
+        self.loop.call_soon_threadsafe(self.IOtask.cancel)
 
     def create_layout(self):
         """Construct all Bokeh widgets and add them to the document."""
@@ -904,31 +921,23 @@ class Aligner:
 
     def clicked_move_up(self):
         """Jog the motor one ``manual_step`` in +y."""
-        asyncio.gather(
-            self.motor_move(mode=MoveModes.relative, x=0, y=self.manual_step)
-        )
+        self._spawn(self.motor_move(mode=MoveModes.relative, x=0, y=self.manual_step))
 
     def clicked_move_down(self):
         """Jog the motor one ``manual_step`` in -y."""
-        asyncio.gather(
-            self.motor_move(mode=MoveModes.relative, x=0, y=-self.manual_step)
-        )
+        self._spawn(self.motor_move(mode=MoveModes.relative, x=0, y=-self.manual_step))
 
     def clicked_move_left(self):
         """Jog the motor one ``manual_step`` in -x."""
-        asyncio.gather(
-            self.motor_move(mode=MoveModes.relative, x=-self.manual_step, y=0)
-        )
+        self._spawn(self.motor_move(mode=MoveModes.relative, x=-self.manual_step, y=0))
 
     def clicked_move_right(self):
         """Jog the motor one ``manual_step`` in +x."""
-        asyncio.gather(
-            self.motor_move(mode=MoveModes.relative, x=self.manual_step, y=0)
-        )
+        self._spawn(self.motor_move(mode=MoveModes.relative, x=self.manual_step, y=0))
 
     def clicked_move_upright(self):
         """Jog the motor one ``manual_step`` diagonally in +x/+y."""
-        asyncio.gather(
+        self._spawn(
             self.motor_move(
                 mode=MoveModes.relative, x=self.manual_step, y=self.manual_step
             )
@@ -936,7 +945,7 @@ class Aligner:
 
     def clicked_move_downright(self):
         """Jog the motor one ``manual_step`` diagonally in +x/-y."""
-        asyncio.gather(
+        self._spawn(
             self.motor_move(
                 mode=MoveModes.relative, x=self.manual_step, y=-self.manual_step
             )
@@ -944,7 +953,7 @@ class Aligner:
 
     def clicked_move_upleft(self):
         """Jog the motor one ``manual_step`` diagonally in -x/+y."""
-        asyncio.gather(
+        self._spawn(
             self.motor_move(
                 mode=MoveModes.relative, x=-self.manual_step, y=self.manual_step
             )
@@ -952,7 +961,7 @@ class Aligner:
 
     def clicked_move_downleft(self):
         """Jog the motor one ``manual_step`` diagonally in -x/-y."""
-        asyncio.gather(
+        self._spawn(
             self.motor_move(
                 mode=MoveModes.relative, x=-self.manual_step, y=-self.manual_step
             )
@@ -1055,9 +1064,7 @@ class Aligner:
 
     def clicked_submit(self):
         """Submit the current transfer matrix back to the motion server."""
-        asyncio.gather(
-            self.finish_alignment(self.plate_transfermatrix, ErrorCodes.none)
-        )
+        self._spawn(self.finish_alignment(self.plate_transfermatrix, ErrorCodes.none))
 
     def clicked_go_align(self):
         """Start a new alignment procedure by loading the plate map."""
@@ -1065,7 +1072,7 @@ class Aligner:
         self.init_mapaligner()
 
         if self.motor.aligning_enabled:
-            asyncio.gather(self.get_pm())
+            self._spawn(self.get_pm())
         else:
             self.vis.doc.add_next_tick_callback(
                 partial(self.update_status, "Error!\nAlign is invalid!")
@@ -1073,7 +1080,7 @@ class Aligner:
 
     def clicked_moveabs(self):
         """Move the motor to the absolute XY entered in the UI."""
-        asyncio.gather(
+        self._spawn(
             self.motor_move(
                 mode=MoveModes.absolute,
                 x=(float)(self.motor_movexabs_text.value),
@@ -1083,7 +1090,7 @@ class Aligner:
 
     def clicked_moverel(self):
         """Move the motor by the relative XY entered in the UI."""
-        asyncio.gather(
+        self._spawn(
             self.motor_move(
                 mode=MoveModes.relative,
                 x=(float)(self.motor_movexrel_text.value),
@@ -1093,21 +1100,21 @@ class Aligner:
 
     def clicked_readmotorpos(self):
         """Query and refresh the displayed motor XY position."""
-        asyncio.gather(self.motor_getxy())  # updates g_motor_position
+        self._spawn(self.motor_getxy())  # updates g_motor_position
 
     def clicked_calc(self):
         """Trigger the asynchronous transfer-matrix calculation."""
-        asyncio.gather(self.align_calc())
+        self._spawn(self.align_calc())
 
     def clicked_skipstep(self):
         """Finish alignment using the original transfer matrix (skip calibration)."""
-        asyncio.gather(
+        self._spawn(
             self.finish_alignment(self.initial_plate_transfermatrix, ErrorCodes.none)
         )
 
     def stop_align(self):
         """Abort the alignment and report a stop error to the motion server."""
-        asyncio.gather(
+        self._spawn(
             self.finish_alignment(self.motor.plate_transfermatrix, ErrorCodes.stop)
         )
 
@@ -1132,7 +1139,7 @@ class Aligner:
             not self.marker_x[idx].value == "None"
             and not self.marker_y[idx].value == "None"
         ):
-            asyncio.gather(
+            self._spawn(
                 self.motor_move(
                     mode=MoveModes.absolute,
                     x=(float)(self.marker_x[idx].value),
@@ -1143,7 +1150,7 @@ class Aligner:
     def clicked_pmplot_mousepan(self, event):
         """Translate a plot pan gesture into a relative motor move."""
         if self.mouse_control:
-            asyncio.gather(
+            self._spawn(
                 self.motor_move(
                     mode=MoveModes.relative,
                     x=-self.manual_step * event.delta_x / 100,
@@ -1651,7 +1658,7 @@ class Aligner:
 
         # initialize motor position variables
         # by simply moving relative 0
-        asyncio.gather(self.motor_move(mode=MoveModes.relative, x=0, y=0))
+        self._spawn(self.motor_move(mode=MoveModes.relative, x=0, y=0))
 
         # force redraw of cell marker
         self.gbuf_motor_position = -1 * self.gbuf_motor_position
