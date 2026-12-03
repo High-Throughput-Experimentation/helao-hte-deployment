@@ -41,6 +41,7 @@ def _anec_seq_cell(
     flush=True,
     alloff=None,
     ready_prefix=False,
+    sample_no=None,
     **p,
 ):
     """Shared body of the load -> [fill, technique, sample, drain] ANEC sequences.
@@ -65,7 +66,7 @@ def _anec_seq_cell(
             "ANEC_sub_startup",
             {
                 "solid_plate_id": p["plate_id"],
-                "solid_sample_no": p["solid_sample_no"],
+                "solid_sample_no": p.get("solid_sample_no", None) if sample_no is None else sample_no,
                 "z_move_mm": p["z_move_mm"],
             },
         )
@@ -202,6 +203,57 @@ def _anec_seq_cell(
                     "toggle_dark_time_init": p["toggleCA_dark_time_init"],
                 },
             )
+        elif tech == "CVCACV":
+            epm.add(
+                "ANEC_sub_CV",
+                {
+                    "WE_versus": p["WE_versus"],
+                    "OCV_duration__s": p["OCV_duration__s"],
+                    "ref_type": p["ref_type"],
+                    "ref_offset__V": p["ref_offset__V"],
+                    "pH": p["pH"],
+                    "WE_potential_init__V": p["WE_potential_init__V"],
+                    "WE_potential_apex1__V": p["WE_potential_apex1__V"],
+                    "WE_potential_apex2__V": p["WE_potential_apex2__V"],
+                    "WE_potential_final__V": p["WE_potential_final__V"],
+                    "ScanRate_V_s": p["ScanRate_V_s"],
+                    "Cycles": p["Cycles"],
+                    "SampleRate": p["SampleRate_CV"],
+                    "IErange": p["IErange"],
+                },
+            )
+            epm.add(
+                "ANEC_sub_CA",
+                {
+                    "WE_potential__V": potential,
+                    "WE_versus": p["WE_versus"],
+                    "OCV_duration__s": p["OCV_duration__s"],
+                    "ref_type": p["ref_type"],
+                    "pH": p["pH"],
+                    "ref_offset__V": p["ref_offset__V"],
+                    "CA_duration_sec": time,
+                    "SampleRate": p["SampleRate_CA"],
+                    "IErange": p["IErange"],
+                },
+            )
+            epm.add(
+                "ANEC_sub_CV",
+                {
+                    "WE_versus": p["WE_versus"],
+                    "OCV_duration__s": p["OCV_duration__s"],
+                    "ref_type": p["ref_type"],
+                    "ref_offset__V": p["ref_offset__V"],
+                    "pH": p["pH"],
+                    "WE_potential_init__V": p["WE_potential_init__V"],
+                    "WE_potential_apex1__V": p["WE_potential_apex1__V"],
+                    "WE_potential_apex2__V": p["WE_potential_apex2__V"],
+                    "WE_potential_final__V": p["WE_potential_final__V"],
+                    "ScanRate_V_s": p["ScanRate_V_s"],
+                    "Cycles": p["Cycles"],
+                    "SampleRate": p["SampleRate_CV"],
+                    "IErange": p["IErange"],
+                },
+            )
         else:
             raise ValueError(f"unknown ANEC technique {tech!r}")
 
@@ -300,6 +352,67 @@ def ANEC_sample_ready(
     return _anec_seq_cell(
         **locals(), tech="CA", loop="repeat", ready_prefix=True, liquid_flush_time=90
     )
+
+@sequence(version=1)
+def ANEC_dropcast_measurement(
+    num_repeats: int = 1,
+    plate_id: int = 4534,
+    sample_no_list: list = [1,2,3],
+    z_move_mm: float = 3.0,
+    reservoir_liquid_sample_no: int = 1511,
+    volume_ul_cell_liquid: float = 1000,
+    WE_potential__V: float = 0.0,
+    WE_versus: str = "ref",
+    ref_type: str = "leakless",
+    pH: float = 6.8,
+    CA_duration_sec: float = 0.1,
+    SampleRate_CA: float = 0.01,
+    IErange: str = "auto",
+    ref_offset__V: float = 0.0,
+    liquidDrain_time: float = 80.0,
+    OCV_duration__s: float = 2.0,
+    WE_potential_init__V: float = 0.0,
+    WE_potential_apex1__V: float = -1.0,
+    WE_potential_apex2__V: float = -1.0,
+    WE_potential_final__V: float = 0.0,
+    ScanRate_V_s: float = 0.01,
+    Cycles: int = 1,
+    SampleRate_CV: float = 0.01,
+) -> list:
+    """Sample-ready sequence: startup, clean cell, then loop fill/CA/drain.
+
+    Runs :sub:`ANEC_sub_startup` to position the cell, ``ANEC_sub_normal_state``
+    plus two ``ANEC_sub_cleanup`` passes, unloads the cell, loads the solid
+    sample, then repeats fill/CA/drain ``num_repeats`` times.
+
+    Args:
+        num_repeats: Number of fill/CA/drain repeats.
+        plate_id: Plate id of the solid sample.
+        solid_sample_no: Sample number on the plate.
+        z_move_mm: Z-stage engage height (mm).
+        reservoir_liquid_sample_no: Reservoir liquid sample number.
+        volume_ul_cell_liquid: Cell fill volume (uL).
+        WE_potential__V: CA potential in the chosen frame.
+        WE_versus: Frame label (``"ref"``/``"rhe"``).
+        ref_type: Reference electrode type label.
+        pH: Solution pH.
+        CA_duration_sec: CA hold duration (s).
+        SampleRate: Sample interval (s).
+        IErange: Gamry current range string.
+        ref_offset__V: Reference electrode offset (V).
+        liquidDrain_time: Drain duration (s).
+        OCV_duration__s: OCV measurement time (s); used only when ``WE_versus="ocv"``.
+
+    Returns:
+        List of planned experiments to dispatch.
+    """
+    planned_exps=[]
+    for sample_no in sample_no_list:
+        planned_exps+=_anec_seq_cell(
+        **locals(), tech="CVCACV", loop="repeat", ready_prefix=True, liquid_flush_time=90, sample_no=sample_no
+    )
+
+    return planned_exps
 
 
 @sequence(version=3)
