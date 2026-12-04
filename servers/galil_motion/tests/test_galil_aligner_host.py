@@ -224,6 +224,20 @@ def test_start_aligner_run_sets_session_state_and_returns_dict():
     assert ("query_axis_moving", (), {"axis": ["x", "y"]}) in d.calls
 
 
+def test_start_aligner_run_turns_a_digit_string_into_a_plate_id():
+    """A plate id sent as text must reach get_pm as an int (Plate API path)."""
+    h, _ = _host()
+    asyncio.run(h.start_aligner_run(_FakeActive(plateid="10269")))
+    assert h.context.aligner_plateid == 10269
+
+
+def test_start_aligner_run_keeps_a_platemap_path_as_a_string():
+    h, _ = _host()
+    path = "J:\\hte_jcap_app_proto\\map\\0098-04-0100-mp.txt"
+    asyncio.run(h.start_aligner_run(_FakeActive(plateid=path)))
+    assert h.context.aligner_plateid == path
+
+
 def test_stop_aligner_not_available_without_bokeh():
     h, _ = _host()
     assert asyncio.run(h.stop_aligner()) == ErrorCodes.not_available

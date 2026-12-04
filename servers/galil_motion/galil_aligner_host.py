@@ -198,7 +198,13 @@ class GalilAlignerHost:
 
     async def start_aligner_run(self, active) -> dict:
         self._driver.blocked = True
-        self.context.aligner_plateid = active.action.action_params["plateid_or_pmpath"]
+        plateid = active.action.action_params["plateid_or_pmpath"]
+        # Action params arrive as strings ("10269"); Aligner.get_pm sends any str
+        # to the legacy platemap-file reader, so a plate registered only in the
+        # Plate API was never found. A digit string is a plate id, not a path.
+        if isinstance(plateid, str) and plateid.strip().strip("'\"").isdigit():
+            plateid = int(plateid.strip().strip("'\""))
+        self.context.aligner_plateid = plateid
         self.context.aligner_active = active
         self.context.aligning_enabled = True
         active_dict = self.context.aligner_active.action.as_dict()
