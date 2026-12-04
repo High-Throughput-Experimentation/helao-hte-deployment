@@ -22,6 +22,7 @@ SEQUENCES = [
     "ANEC_repeat_CA",
     "ANEC_repeat_CV",
     "ANEC_sample_ready",
+    "ANEC_dropcast_measurement",
     "ANEC_series_CA",
     "ANEC_series_CAliquidOnly",
     "GC_Archiveliquid_analysis",
