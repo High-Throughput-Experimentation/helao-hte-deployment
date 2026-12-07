@@ -72,8 +72,7 @@ def _anec_seq_cell(
             },
         )
         epm.add("ANEC_sub_normal_state", {})
-        epm.add("ANEC_sub_cleanup", {"reservoir_liquid_sample_no": 1})
-        epm.add("ANEC_sub_cleanup", {"reservoir_liquid_sample_no": 1})
+        epm.add("ANEC_sub_cleanup", {"reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"]})
 
     # housekeeping
     epm.add(
