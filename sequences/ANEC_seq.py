@@ -379,6 +379,14 @@ def ANEC_dropcast_measurement(
     ScanRate_V_s: float = 0.01,
     Cycles: int = 1,
     SampleRate_CV: float = 0.01,
+    toolGC: str = "HS 2",
+    toolarchive: str = "LS 3",
+    volume_ul_GC: int = 300,
+    volume_ul_archive: int = 300,
+    wash1: bool = True,
+    wash2: bool = True,
+    wash3: bool = True,
+    wash4: bool = False,
 ) -> list:
     """Sample-ready sequence: startup, clean cell, then loop fill/CA/drain.
 
@@ -410,7 +418,7 @@ def ANEC_dropcast_measurement(
     planned_exps=[]
     for sample_no in sample_no_list:
         planned_exps+=_anec_seq_cell(
-        **locals(), tech="CVCACV", loop="repeat", ready_prefix=True, liquid_flush_time=90, sample_no=sample_no
+        **locals(), tech="CVCACV", loop="repeat", ready_prefix=True, liquid_flush_time=90, sample_no=sample_no, sampling="aliquot"
     )
 
     return planned_exps
