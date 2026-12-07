@@ -78,7 +78,7 @@ def _anec_seq_cell(
     # housekeeping
     epm.add(
         "ANEC_sub_load_solid_only",
-        {"solid_plate_id": p["plate_id"], "solid_sample_no": p["solid_sample_no"]},
+        {"solid_plate_id": p["plate_id"], "solid_sample_no": p.get("solid_sample_no", None) if sample_no is None else sample_no},
     )
 
     scalar = (p.get("WE_potential__V"), p.get("CA_duration_sec"))
