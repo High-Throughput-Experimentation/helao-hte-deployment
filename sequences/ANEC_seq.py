@@ -416,11 +416,11 @@ def ANEC_dropcast_measurement(
         List of planned experiments to dispatch.
     """
     planned_exps=[]
-    for sample_no in sample_no_list:
+    for sample_number in sample_no_list:
         planned_exps+=_anec_seq_cell(
-        **locals(), tech="CVCACV", loop="repeat", ready_prefix=True, liquid_flush_time=90, sample_no=sample_no, sampling="aliquot"
+        **locals(), tech="CVCACV", loop="repeat", ready_prefix=True, liquid_flush_time=90, sample_no=sample_number
     )
-
+#, sampling="aliquot"
     return planned_exps
 
 
