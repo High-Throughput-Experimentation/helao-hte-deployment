@@ -5,7 +5,11 @@ from bokeh.events import ButtonClick
 from bokeh.layouts import Spacer, layout
 from bokeh.models import (
     Button,
+    CDSView,
     ColumnDataSource,
+    DataRenderer,
+    GroupFilter,
+    HoverTool,
     Select,
     TextInput,
 )
@@ -23,6 +27,7 @@ from helao.ui.bokeh.theme import (
 )
 from helao.ui.shared.palette import PANEL_BG, SERIES, panel_styles
 from helao.ui.bokeh.vis import Vis
+from helao.deploy.hte.servers.gamry.overload import CATEGORIES, category
 from helao.ui.bokeh.vis_subscriber import ActionVisualizer
 from helao.helpers.dispatcher import async_private_dispatcher
 
@@ -97,9 +102,10 @@ class C_vis(ActionVisualizer):
         self.max_prev = 4
 
         self.data_dict_keys = ["t_s", "Ewe_V", "I_A", "Zreal", "Zimag", "Zfreq", "Zphz"]
-        self.datasource = ColumnDataSource(
-            data={key: [] for key in self.data_dict_keys}
-        )
+        # Source columns beyond the axis choices: the raw overload code and
+        # its marker category ("" when normal), which the overlay filters on.
+        self.source_keys = self.data_dict_keys + ["Overload_HEX", "ovl"]
+        self.datasource = ColumnDataSource(data={key: [] for key in self.source_keys})
         self.cur_action_uuid = ""
 
         # prev_datasources aren't streamed, replot when axis or action_uuid changes
@@ -292,7 +298,7 @@ class C_vis(ActionVisualizer):
                 WebSocket subscriber.
         """
         for data_package in datapackage_list:
-            data_dict = {k: [] for k in self.data_dict_keys}
+            data_dict = {k: [] for k in self.source_keys}
             if (
                 data_package.datamodel.status in VALID_DATA_STATUS
                 and data_package.action_name in VALID_ACTION_NAME
@@ -301,7 +307,7 @@ class C_vis(ActionVisualizer):
                 self.reset_plot(data_package)
                 for _, uuid_dict in data_package.datamodel.data.items():
                     for data_label, data_val in uuid_dict.items():
-                        if data_label in self.data_dict_keys:
+                        if data_label in self.source_keys:
                             if isinstance(data_val, list):
                                 if data_label == "Zimag":
                                     data_val = [-1 * val for val in data_val]
@@ -317,6 +323,7 @@ class C_vis(ActionVisualizer):
                 if len(v) < max_len:
                     pad_len = max_len - len(v)
                     data_dict[k] += ["NaN"] * pad_len
+            data_dict["ovl"] = [category(c) or "" for c in data_dict["Overload_HEX"]]
             self.datasource.stream(data_dict, rollover=self.max_points)
 
     def _add_plots(self):
@@ -350,6 +357,28 @@ class C_vis(ActionVisualizer):
             source=self.datasource,
             name=self.cur_action_uuid,
             legend_label=ystr if ystr != "Zimag" else "-Zimag",
+        )
+        # Overload markers on the running action only. Category names are
+        # provisional (overload.py), so the hover shows the raw code.
+        markers: list[DataRenderer] = [
+            self.plot.scatter(
+                x=xstr,
+                y=ystr,
+                source=self.datasource,
+                view=CDSView(filter=GroupFilter(column_name="ovl", group=name)),
+                size=7,
+                color=color,
+                legend_label=name,
+            )
+            for name, (_, color) in CATEGORIES.items()
+        ]
+        self.plot.tools = [t for t in self.plot.tools if not isinstance(t, HoverTool)]
+        self.plot.add_tools(
+            HoverTool(
+                renderers=markers,
+                tooltips=[("overload", "0x@Overload_HEX{%X}")],
+                formatters={"@Overload_HEX": "printf"},
+            )
         )
         for i, puuid in enumerate(self.prev_action_uuids):
             self.plot_prev.line(
@@ -399,7 +428,7 @@ class C_vis(ActionVisualizer):
                     rp = self.prev_action_uuids.pop(0)
                     if rp in self.prev_datasources:
                         self.prev_datasources.pop(rp)
-                self.datasource.data = {key: [] for key in self.data_dict_keys}
+                self.datasource.data = {key: [] for key in self.source_keys}
                 if action_name in AXIS_MAP:
                     xlab, ylab = AXIS_MAP[action_name]
                     self.xaxis_selector_group.update(value=xlab)
