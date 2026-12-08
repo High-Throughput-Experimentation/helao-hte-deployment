@@ -205,14 +205,14 @@ Data file `PLAN-*.jsonl` (+ `.meta.json`). Columns are the union of the entries'
 | `_Ece` | float | list[float] | V | instantaneous Ece | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_EceRangeMin` | float | list[float] | V | Ece range minimum | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_EceRangeMax` | float | list[float] | V | Ece range maximum | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
-| `_Eoverflow` | int | list[int] | none | Ewe overflow flag | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
+| `_Eoverflow` | int | list[int] | none | "Potential overflow" flag (EC-Lab Development Package manual); one value per poll, copied onto every row of it; non-zero is set and the live plots mark it (`helao/deploy/hte/servers/biologic/overflow.py`) | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_I` | float | list[float] | A | instantaneous current | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_IRange` | int | list[int] | none | current range code | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
-| `_Ioverflow` | int | list[int] | none | current overflow flag | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
+| `_Ioverflow` | int | list[int] | none | "Current overflow" flag; one value per poll, copied onto every row of it; non-zero is set and the live plots mark it (`helao/deploy/hte/servers/biologic/overflow.py`) | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_ElapsedTime` | float | list[float] | s | elapsed time | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_Freq` | float | list[float] | Hz | instantaneous frequency | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_Rcomp` | float | list[float] | ohm | compensated resistance | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
-| `_Saturation` | int | list[int] | none | saturation flag | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
+| `_Saturation` | int | list[int] | none | "E or/and I saturation" flag; one value per poll, copied onto every row of it; non-zero is set and the live plots mark it (`helao/deploy/hte/servers/biologic/overflow.py`) | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_OptErr` | int | list[int] | none | option error code | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_OptPos` | int | list[int] | none | option position | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 
@@ -246,3 +246,4 @@ No data files or action results.
 - `biologic_server.py:389` writes `server_params["allow_concurrent_actions"] = False` at startup; a config value for it is overwritten.
 - `get_meas_status` reads `app.driver.dtaqsink.status` (`helao/deploy/hte/servers/biologic/biologic_server.py:1086`), but no backend defines `dtaqsink`, so the action raises `AttributeError` and queues no row.
 - `P_W` is signed `Ewe*I` on `eclib` and `eclib2` but `abs(Ewe*I)` on `olecom` (`helao/deploy/hte/servers/biologic/biologic_ole/mpr_cursor.py:131`), and `cycle` and `process` are `int` on the SDK backends but `float` on `olecom`; the column names match across backends, the values do not.
+- Only the `eclib` backend emits `_Ioverflow`, `_Eoverflow` and `_Saturation`, so overflow markers appear on its live plots only. A flag is read once per poll, so a marker covers every point of that poll, not the exact sample that overflowed.

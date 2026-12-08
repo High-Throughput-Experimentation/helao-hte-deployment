@@ -6,7 +6,10 @@ from bokeh.events import ButtonClick
 from bokeh.layouts import Spacer, layout
 from bokeh.models import (
     Button,
+    CDSView,
     ColumnDataSource,
+    GroupFilter,
+    HoverTool,
     Select,
     TextInput,
 )
@@ -17,6 +20,7 @@ from helao.helpers import helao_logging as logging
 
 LOGGER = logging.make_logger(__file__) if logging.LOGGER is None else logging.LOGGER
 from helao.core.models.hlostatus import HloStatus
+from helao.deploy.hte.servers.biologic.overflow import FLAGS, flag_masks
 from helao.ui.bokeh.theme import (
     SECTION_MARGIN,
     semantic_button_stylesheet,
@@ -99,15 +103,20 @@ class C_vis(ActionVisualizer):
         self.num_channels = self.serv_config.get("params", {}).get("num_channels", 1)
 
         self.data_dict_keys = ["t_s", "Ewe_V", "I_A", "P_W", "R_ohm", "X_ohm"]
+        # Streamed too, but kept out of the axis selectors: the eclib overflow
+        # flags and the marker category derived from them (overflow.py).
+        self.source_keys = (
+            self.data_dict_keys + [key for key, _ in FLAGS.values()] + ["ovl"]
+        )
 
         # separate data sources for each channel (biologic channel)
         # this is the important part - we don't redefine the data sources, we just stream into it
         self.channel_datasources = {
-            ch: ColumnDataSource(data={key: [] for key in self.data_dict_keys})
+            ch: ColumnDataSource(data={key: [] for key in self.source_keys})
             for ch in range(self.num_channels)
         }
         self.channel_datasources_prev = {
-            ch: ColumnDataSource(data={key: [] for key in self.data_dict_keys})
+            ch: ColumnDataSource(data={key: [] for key in self.source_keys})
             for ch in range(self.num_channels)
         }
         self.channel_action_uuid = {ch: "" for ch in range(self.num_channels)}
@@ -260,7 +269,7 @@ class C_vis(ActionVisualizer):
                 and data_package.action_name in VALID_ACTION_NAME
             ):
                 for _, uuid_dict in data_package.datamodel.data.items():
-                    data_dict = {k: [] for k in self.data_dict_keys}
+                    data_dict = {k: [] for k in self.source_keys if k != "ovl"}
                     channels = uuid_dict.get("channel", [])
                     if channels:
                         pstat_channel = channels[0]
@@ -276,7 +285,7 @@ class C_vis(ActionVisualizer):
                             new_data_package=data_package,
                         )
                         for data_label, data_val in uuid_dict.items():
-                            if data_label in self.data_dict_keys:
+                            if data_label in data_dict:
                                 if isinstance(data_val, list):
                                     nanfiltered = [
                                         "NaN" if pd.isna(x) else x for x in data_val
@@ -293,6 +302,11 @@ class C_vis(ActionVisualizer):
                             if len(v) < max_len:
                                 pad_len = max_len - len(v)
                                 data_dict[k] += ["NaN"] * pad_len
+                        masks = flag_masks(data_dict, max_len)
+                        data_dict["ovl"] = [""] * max_len
+                        for name, mask in masks.items():
+                            for i in mask.nonzero()[0]:
+                                data_dict["ovl"][i] = name
 
                         self.channel_datasources[pstat_channel].stream(
                             data_dict, rollover=self.max_points
@@ -337,6 +351,28 @@ class C_vis(ActionVisualizer):
             name=self.channel_action_uuid[channel],
             legend_label=ystr,
         )
+        # eclib overflow markers on the running action only. A flag covers a
+        # whole poll (overflow.py), so it marks every point of that poll.
+        markers = [
+            self.channel_plots[channel].scatter(
+                x=xstr,
+                y=ystr,
+                source=self.channel_datasources[channel],
+                view=CDSView(filter=GroupFilter(column_name="ovl", group=name)),
+                size=7,
+                color=color,
+                legend_label=name,
+            )
+            for name, (_, color) in FLAGS.items()
+        ]
+        plot = self.channel_plots[channel]
+        plot.tools = [t for t in plot.tools if not isinstance(t, HoverTool)]
+        plot.add_tools(
+            HoverTool(
+                renderers=markers,
+                tooltips=[(key.lstrip("_"), f"@{key}") for key, _ in FLAGS.values()],
+            )
+        )
         self.channel_plots_prev[channel].line(
             x=xstr,
             y=ystr,
@@ -380,7 +416,7 @@ class C_vis(ActionVisualizer):
                     )
                 self.channel_action_uuid[channel] = new_action_uuid
                 self.channel_datasources[channel].data = {
-                    key: [] for key in self.data_dict_keys
+                    key: [] for key in self.source_keys
                 }
                 if action_name in AXIS_MAP:
                     xlab, ylab = AXIS_MAP[action_name]
