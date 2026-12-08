@@ -222,7 +222,18 @@ def _anec_seq_cell(
                     "IErange": p["IErange"],
                 },
             )
+            epm.add("ANEC_sub_drain_cell", {"drain_time": p["liquidDrain_time"]})
             epm.add("ANEC_sub_cleanup", {"reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"]})
+            epm.add(
+                "ANEC_sub_flush_fill_cell",
+                {
+                    "liquid_flush_time": p.get("liquid_flush_time", 60),
+                    "co2_purge_time": 15,
+                    "equilibration_time": 1.0,
+                    "reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"],
+                    "volume_ul_cell_liquid": p["volume_ul_cell_liquid"],
+                },
+            )
             epm.add(
                 "ANEC_sub_CA",
                 {
@@ -237,7 +248,32 @@ def _anec_seq_cell(
                     "IErange": p["IErange"],
                 },
             )
-            epm.add("ANEC_sub_cleanup", {"reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"]})
+            if sampling in ("aliquot_dropcast"):
+                epm.add(
+                    "ANEC_sub_aliquot_nomixing",
+                    {
+                        "mix": sampling == "aliquot",
+                        "toolGC": p["toolGC"],
+                        "toolarchive": p["toolarchive"],
+                        "volume_ul_GC": p["volume_ul_GC"],
+                        "volume_ul_archive": p["volume_ul_archive"],
+                        "wash1": p["wash1"],
+                        "wash2": p["wash2"],
+                        "wash3": p["wash3"],
+                        "wash4": p["wash4"],
+                    },
+                )
+            epm.add("ANEC_sub_drain_cell", {"drain_time": p["liquidDrain_time"]})
+            epm.add(
+                "ANEC_sub_flush_fill_cell",
+                {
+                    "liquid_flush_time": p.get("liquid_flush_time", 60),
+                    "co2_purge_time": 15,
+                    "equilibration_time": 1.0,
+                    "reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"],
+                    "volume_ul_cell_liquid": p["volume_ul_cell_liquid"],
+                },
+            )
             epm.add(
                 "ANEC_sub_CV",
                 {
@@ -419,7 +455,7 @@ def ANEC_dropcast_measurement(
     planned_exps=[]
     for sample_number in sample_no_list:
         planned_exps+=_anec_seq_cell(
-        **locals(), tech="CVCACV", loop="repeat", ready_prefix=True, liquid_flush_time=60, sample_no=sample_number, sampling="aliquot"
+        **locals(), tech="CVCACV", loop="repeat", ready_prefix=True, liquid_flush_time=60, sample_no=sample_number, sampling="aliquot_dropcast"
     )
     return planned_exps
 
