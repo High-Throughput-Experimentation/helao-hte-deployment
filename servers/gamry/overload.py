@@ -67,6 +67,24 @@ def category(code):
 
 
 def category_masks(codes) -> dict:
-    """One boolean mask per category, every category present, in order."""
-    names = np.array([category(code) for code in codes], dtype=object)
-    return {name: names == name for name in CATEGORIES}
+    """One boolean mask per category, every category present, in order.
+
+    Vectorized, and it must stay so: the Reflex panel calls this on every tick
+    over the whole window (up to a million points), synchronously inside a
+    state handler. A per-point Python loop here took 1.4 s per tick at 1M
+    points, blocking the backend until the page froze and the frontend died.
+    Same rules as :func:`category` (a test holds the two equal).
+    """
+    values = np.asarray(codes, dtype=float)
+    with np.errstate(invalid="ignore"):
+        valid = np.isfinite(values) & (values >= VALID_MIN) & (values <= NORMAL)
+    ints = np.where(valid, values, NORMAL).astype(np.int64)
+    cleared = ~ints & NORMAL
+    taken = np.zeros(values.shape, dtype=bool)
+    masks = {}
+    for name, (bits, _) in CATEGORIES.items():
+        select = sum(1 << bit for bit in bits)
+        mask = valid & ((cleared & select) != 0) & ~taken
+        taken |= mask
+        masks[name] = mask
+    return masks

@@ -53,6 +53,14 @@ def test_values_that_are_not_a_13_bit_code_have_no_category():
     assert category(0x13F0) == "I at rail"  # lowest code seen at a station
 
 
+def test_vectorized_masks_match_the_scalar_rules_on_every_code():
+    codes = np.concatenate([np.arange(0, 0x2002, dtype=float), [np.nan, -1.0]])
+    masks = category_masks(codes)
+    expected = [category(c) for c in codes]
+    got = [next((n for n, m in masks.items() if m[i]), None) for i in range(len(codes))]
+    assert got == expected
+
+
 def test_masks_cover_every_category_even_when_empty():
     masks = category_masks(np.array([8191.0, 0x1BFC, 0x1FFE, np.nan]))
     assert list(masks) == list(CATEGORIES)

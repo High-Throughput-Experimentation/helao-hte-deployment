@@ -49,7 +49,9 @@ def overload_markers(segment: dict) -> tuple:
     masks = category_masks(codes)
     marks = [(name, CATEGORIES[name][1], mask) for name, mask in masks.items()]
     flagged = np.logical_or.reduce(list(masks.values()))
-    seen = sorted({f"{int(c):X}" for c in codes[flagged]})
+    # np.unique, not a set over the points: this runs every tick on the
+    # whole window, and most points can be flagged (see category_masks).
+    seen = [f"{int(c):X}" for c in np.unique(codes[flagged])]
     note = ""
     if seen:
         more = " ..." if len(seen) > MAX_NOTE_CODES else ""
