@@ -222,6 +222,7 @@ def _anec_seq_cell(
                     "IErange": p["IErange"],
                 },
             )
+            epm.add("ANEC_sub_cleanup", {"reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"]})
             epm.add(
                 "ANEC_sub_CA",
                 {
@@ -236,6 +237,7 @@ def _anec_seq_cell(
                     "IErange": p["IErange"],
                 },
             )
+            epm.add("ANEC_sub_cleanup", {"reservoir_liquid_sample_no": p["reservoir_liquid_sample_no"]})
             epm.add(
                 "ANEC_sub_CV",
                 {
