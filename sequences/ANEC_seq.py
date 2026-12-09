@@ -252,7 +252,7 @@ def _anec_seq_cell(
                 epm.add(
                     "ANEC_sub_aliquot_nomixing",
                     {
-                        "mix": sampling == "aliquot",
+                        "mix": sampling == "aliquot_dropcast",
                         "toolGC": p["toolGC"],
                         "toolarchive": p["toolarchive"],
                         "volume_ul_GC": p["volume_ul_GC"],
