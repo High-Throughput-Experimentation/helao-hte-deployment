@@ -31,3 +31,15 @@ class TransformationModes(str, Enum):
     motorxy = "motorxy"
     platexy = "platexy"
     instrxy = "instrxy"
+
+
+class LimitSide(str, Enum):
+    """Which end-of-travel limit switch a referencing sequence starts from.
+
+    Attributes:
+        reverse: The reverse (negative-direction) limit switch.
+        forward: The forward (positive-direction) limit switch.
+    """
+
+    reverse = "reverse"
+    forward = "forward"

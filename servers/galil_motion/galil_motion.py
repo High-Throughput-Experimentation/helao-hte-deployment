@@ -71,6 +71,7 @@ from helao.deploy.hte.servers.galil_motion.galil_aligner_host import GalilAligne
 from helao.hexagon.app.ui_host import BokehServerUiHost
 
 from helao.deploy.hte.servers.galil_motion.enum import (
+    LimitSide,
     MoveModes,
     TransformationModes,
 )
@@ -139,6 +140,38 @@ async def galil_dyn_endpoints(app: ActionHost):
                 setref = await app.driver.setaxisref()
                 # a failed step (timeout, estop, ...) leaves the zero unset:
                 # surface it so the orchestrator E-STOPs
+                active.action.error_code = (
+                    app.get_main_error(setref["err_code"])
+                    if isinstance(setref, dict)
+                    else ErrorCodes.not_available
+                )
+                await active.enqueue_data_dflt(datadict={"setref": setref})
+                finished_action = await active.finish()
+                return finished_action.as_dict()
+
+            @app.action()
+            async def HISPEC2_set_motion_ref(
+                ctx: ActionContext,
+                approach_limit: LimitSide = LimitSide.reverse,
+                backoff_mm: float = 2.0,
+                slow_home_speed_count_sec: int = 1000,
+            ):
+                """Establish the xy reference using the limit and home switches.
+
+                Each linear axis jogs onto ``approach_limit``, homes fast, backs
+                off ``backoff_mm`` toward that limit, homes slowly, moves by
+                ``axis_zero`` and zeros (``DP``). A homing move that ends on a
+                limit switch instead of the home switch, or any other failed
+                step, stops the sequence before the zero is changed. The phase
+                log and the switch states before and after are written as data.
+                """
+                active = await ctx.begin(action_abbr="setmotionref")
+                params = active.action.action_params
+                setref = await app.driver.setaxisref_switches(
+                    approach=params["approach_limit"],
+                    backoff_mm=params["backoff_mm"],
+                    slow_speed=params["slow_home_speed_count_sec"],
+                )
                 active.action.error_code = (
                     app.get_main_error(setref["err_code"])
                     if isinstance(setref, dict)

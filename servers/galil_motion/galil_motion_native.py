@@ -42,7 +42,11 @@ if TYPE_CHECKING:
     from helao.hexagon.ports.hardware import DriverHostPort
 from helao.core.error import ErrorCodes
 from helao.core.models.sample import SolidSample
-from helao.deploy.hte.servers.galil_motion.enum import MoveModes, TransformationModes
+from helao.deploy.hte.servers.galil_motion.enum import (
+    LimitSide,
+    MoveModes,
+    TransformationModes,
+)
 from helao.helpers import helao_logging as logging
 from helao.hexagon.adapters.shared.calibration_store import JsonFileCalibrationStore
 from helao.hexagon.domain.motion_transform import (
@@ -62,6 +66,25 @@ LOGGER = logging.make_logger(__file__) if logging.LOGGER is None else logging.LO
 _AXIS_LETTERS = "ABCDEFGH"
 # Per-axis init register writes, verbatim from the legacy connect() sequence.
 _AXIS_INIT = [("MT", 2), ("CE", 4), ("TW", 32000), ("SD", 256000)]
+
+# Galil stop codes (_SC) read by setaxisref_switches.
+_SC_DONE = 1
+_SC_FWD_LIMIT = 2
+_SC_REV_LIMIT = 3
+_SC_HOMED = 10
+_STOP_CODES = {
+    0: "is still running",
+    1: "stopped at its commanded position",
+    2: "stopped on the forward limit switch",
+    3: "stopped on the reverse limit switch",
+    4: "stopped by a stop command (ST)",
+    6: "stopped by the abort input",
+    7: "stopped by an abort command",
+    8: "stopped by off-on-error",
+    9: "stopped after finding an edge (FE)",
+    10: "stopped after homing (HM) or finding the index (FI)",
+}
+_SWITCH_REF_POLL_S = 0.25
 
 
 def _move_deadline(t_axes: list, margin: float, ceiling: float):
@@ -841,6 +864,277 @@ class NativeGalilMotion(HelaoDriver):
             return res
         else:
             return "error"
+
+    # --- switch-checked referencing ---------------------------------------
+    def _mg(self, operand: str) -> float:
+        """Read one numeric controller operand (``MG _XXA``)."""
+        return float(self._channel.command(f"MG {operand}"))
+
+    def query_axis_switches(self, axls: list) -> dict:
+        """Limit/home switch inputs, motion flag and stop code per axis letter.
+
+        ``forward_limit``/``reverse_limit`` are True when the switch is tripped,
+        i.e. ``_LF``/``_LR`` reads ``limit_tripped_level`` (config, default 0,
+        Galil's active-low convention). ``home`` is the raw ``_HM`` input level;
+        its meaning depends on the controller's ``CN`` setting. ``moving`` is
+        ``_BG``, which stays 1 through every phase of an ``HM`` sequence.
+        """
+        tripped = self.config_dict.get("limit_tripped_level", 0)
+        out = {}
+        for axl in axls:
+            sc = int(self._mg(f"_SC{axl}"))
+            out[axl] = {
+                "forward_limit": int(self._mg(f"_LF{axl}")) == tripped,
+                "reverse_limit": int(self._mg(f"_LR{axl}")) == tripped,
+                "home": int(self._mg(f"_HM{axl}")),
+                "moving": int(self._mg(f"_BG{axl}")) == 1,
+                "stop_code": sc,
+                "stop_reason": _STOP_CODES.get(sc, "unknown stop code"),
+            }
+        return out
+
+    async def _await_motion_done(self, axls: list, deadline_s: float) -> str:
+        """Poll ``_BG`` until every axis is idle: ``done``, ``estop`` or ``timeout``.
+
+        A timeout halts the axes (``ST``) before returning.
+        """
+        tstart = time.time()
+        while True:
+            if self._is_estopped():
+                return "estop"
+            if all(int(self._mg(f"_BG{axl}")) == 0 for axl in axls):
+                return "done"
+            if time.time() - tstart > deadline_s:
+                for axl in axls:
+                    self._channel.command(f"ST{axl}")
+                return "timeout"
+            await asyncio.sleep(_SWITCH_REF_POLL_S)
+
+    async def _run_ref_phase(
+        self,
+        phase: str,
+        cmds: dict,
+        expect_sc: set,
+        deadline_s: float,
+        log: list,
+    ) -> dict:
+        """Send one referencing phase and check each axis's stop code.
+
+        Args:
+            phase: Name recorded in ``log`` and in error messages.
+            cmds: Galil axis letter -> command sequence ending in ``BG``.
+            expect_sc: Stop codes that count as success for this phase.
+            deadline_s: Seconds to wait for motion to finish.
+            log: Phase records are appended here.
+
+        Returns:
+            Axis letter -> ``ErrorCodes``; any non-none code aborts the sequence.
+        """
+        codes = {axl: ErrorCodes.none for axl in cmds}
+        record: dict = {"phase": phase, "commands": cmds, "axes": {}}
+        log.append(record)
+        started = []
+        for axl, seq in cmds.items():
+            try:
+                for cmd in seq:
+                    self._channel.command(cmd)
+                started.append(axl)
+            except Exception:
+                tc = self._read_error_code()
+                msg = f"{phase}: axis {axl} rejected {seq} (controller TC1={tc})"
+                LOGGER.error(msg, exc_info=True)
+                record["axes"][axl] = {"error": msg}
+                codes[axl] = ErrorCodes.motor
+        if started:
+            outcome = await self._await_motion_done(started, deadline_s)
+            record["outcome"] = outcome
+            if outcome != "done":
+                code = ErrorCodes.estop if outcome == "estop" else ErrorCodes.timeout
+                LOGGER.error(f"{phase}: motion {outcome} on axes {started}")
+                for axl in started:
+                    codes[axl] = code
+                return codes
+        states = self.query_axis_switches(list(cmds))
+        for axl in started:
+            state = states[axl]
+            record["axes"][axl] = state
+            if state["stop_code"] not in expect_sc:
+                LOGGER.error(
+                    f"{phase}: axis {axl} {state['stop_reason']} "
+                    f"(SC {state['stop_code']}, expected one of {sorted(expect_sc)}); "
+                    f"switches {state}"
+                )
+                codes[axl] = ErrorCodes.motor
+        return codes
+
+    async def setaxisref_switches(
+        self,
+        approach: LimitSide = LimitSide.reverse,
+        backoff_mm: float = 2.0,
+        slow_speed: int = 1000,
+    ):
+        """Reference the linear axes against the limit and home switches.
+
+        For every linear axis, in parallel:
+
+        1. Jog onto the ``approach`` limit switch (skipped if already on it), so
+           homing always starts from the same side of the home switch.
+        2. Fast ``HM``; it must end with stop code 10 (homed). Ending on a limit
+           switch means the home switch was not found between the limits.
+        3. Back off ``backoff_mm`` toward the approach limit; must not reach it.
+        4. Slow ``HM`` at ``slow_speed``; must end with stop code 10.
+        5. Move by the configured ``axis_zero`` and zero the position (``DP``).
+
+        Completion is read from ``_BG``, not the stop code, so a pause between
+        ``HM`` phases is not mistaken for the end of the move. Any failure stops
+        the sequence before ``DP``, leaving the previous zero in place.
+
+        Returns:
+            ``"error"`` when the controller is disabled, otherwise a dict with
+            per-axis ``err_code``, the phase log and the switch states before and
+            after.
+        """
+        if not self.galil_enabled:
+            return "error"
+        axis = [ax for ax in self.get_all_axis() if ax not in ("Rx", "Ry", "Rz")]
+        axls = [self.axis_id[ax] for ax in axis]
+        result: dict = {
+            "axis": axis,
+            "approach": LimitSide(approach).value,
+            "err_code": [ErrorCodes.none for _ in axis],
+            "phases": [],
+            "switches_before": None,
+            "switches_after": None,
+        }
+        missing = [
+            f"{key}.{axl}"
+            for axl in axls
+            for key in ("count_to_mm", "axis_zero")
+            if axl not in self.config_dict.get(key, {})
+        ]
+        if missing:
+            LOGGER.error(f"switch-checked referencing needs config keys {missing}")
+            result["err_code"] = [ErrorCodes.not_available for _ in axis]
+            return result
+        if self.motor_busy:
+            result["err_code"] = [ErrorCodes.in_progress for _ in axis]
+            return result
+        if self._is_estopped():
+            result["err_code"] = [ErrorCodes.estop for _ in axis]
+            return result
+
+        self.motor_busy = True
+        try:
+            codes = await self._setaxisref_switches(
+                axls, LimitSide(approach), backoff_mm, slow_speed, result
+            )
+            result["err_code"] = [codes.get(axl, ErrorCodes.none) for axl in axls]
+            result["switches_after"] = self.query_axis_switches(axls)
+            _ = await self.query_axis_position(axis=axis)
+            return result
+        finally:
+            self.motor_busy = False
+
+    async def _setaxisref_switches(
+        self,
+        axls: list,
+        approach: LimitSide,
+        backoff_mm: float,
+        slow_speed: int,
+        result: dict,
+    ) -> dict:
+        sign = -1 if approach == LimitSide.reverse else 1
+        limit_key = f"{approach.value}_limit"
+        limit_sc = _SC_REV_LIMIT if approach == LimitSide.reverse else _SC_FWD_LIMIT
+        fast = self.motor_max_speed_count_sec
+        default = self.motor_def_speed_count_sec
+        slow = min(int(slow_speed), fast)
+        count_to_mm = self.config_dict.get("count_to_mm", {})
+        axis_zero = self.config_dict.get("axis_zero", {})
+        log = result["phases"]
+
+        before = self.query_axis_switches(axls)
+        result["switches_before"] = before
+        LOGGER.info(f"switch-checked referencing, switches before: {before}")
+
+        def failed(codes: dict) -> bool:
+            return any(c != ErrorCodes.none for c in codes.values())
+
+        def short_deadline(counts: dict, speed: int) -> float:
+            longest = max((abs(c) for c in counts.values()), default=0) / speed
+            return min(longest + self.motor_timeout_margin, self.motor_timeout)
+
+        seek = {
+            axl: [f"JG{axl}={sign * default}", f"BG{axl}"]
+            for axl in axls
+            if not before[axl][limit_key]
+        }
+        if seek:
+            codes = await self._run_ref_phase(
+                f"seek {approach.value} limit",
+                seek,
+                {limit_sc},
+                self.motor_timeout,
+                log,
+            )
+            if failed(codes):
+                return codes
+
+        fast_home = {axl: [f"SP{axl}={fast}", f"HM{axl}", f"BG{axl}"] for axl in axls}
+        codes = await self._run_ref_phase(
+            "fast home", fast_home, {_SC_HOMED}, self.motor_timeout, log
+        )
+        if failed(codes):
+            return codes
+
+        backoff_counts = {
+            axl: sign * int(round(backoff_mm / count_to_mm[axl])) for axl in axls
+        }
+        backoff = {
+            axl: [f"SP{axl}={fast}", f"PR{axl}={c}", f"BG{axl}"]
+            for axl, c in backoff_counts.items()
+        }
+        codes = await self._run_ref_phase(
+            "back off",
+            backoff,
+            {_SC_DONE},
+            short_deadline(backoff_counts, fast),
+            log,
+        )
+        if failed(codes):
+            return codes
+
+        slow_home = {axl: [f"SP{axl}={slow}", f"HM{axl}", f"BG{axl}"] for axl in axls}
+        codes = await self._run_ref_phase(
+            "slow home", slow_home, {_SC_HOMED}, self.motor_timeout, log
+        )
+        if failed(codes):
+            return codes
+
+        zero_counts = {
+            axl: int(np.floor(axis_zero[axl] / count_to_mm[axl])) for axl in axls
+        }
+        to_zero = {
+            axl: [f"SP{axl}={default}", f"PR{axl}={c}", f"BG{axl}"]
+            for axl, c in zero_counts.items()
+            if c != 0
+        }
+        if to_zero:
+            codes = await self._run_ref_phase(
+                "move to axis_zero",
+                to_zero,
+                {_SC_DONE},
+                short_deadline(zero_counts, default),
+                log,
+            )
+            if failed(codes):
+                return codes
+
+        for axl in axls:
+            self._channel.command(f"DP{axl}=0")
+        log.append({"phase": "zero", "commands": {axl: [f"DP{axl}=0"] for axl in axls}})
+        LOGGER.info(f"switch-checked referencing done; zeroed axes {axls}")
+        return {axl: ErrorCodes.none for axl in axls}
 
     # --- public server-facing verbs ---------------------------------------
     async def motor_move(self, active) -> dict:

@@ -1,0 +1,295 @@
+"""NativeGalilMotion.setaxisref_switches against a simulated controller.
+
+The simulator keeps per-axis ``_SC``/``_BG``/``_LF``/``_LR``/``_HM`` state and
+answers ``MG`` reads from it, so the phase checks (limit seek, homed stop code,
+back-off, zero) run without gclib or a controller.
+"""
+
+import asyncio
+import re
+from typing import Optional
+
+import pytest
+
+from helao.core.error import ErrorCodes
+from helao.deploy.hte.servers.galil_motion import galil_motion_native
+from helao.deploy.hte.servers.galil_motion.galil_motion_native import NativeGalilMotion
+
+
+class SimController:
+    """Command channel whose ``BG`` outcome per move type is scripted.
+
+    ``outcomes`` maps a move kind (``JG``, ``HM``, ``PR``) to the stop code the
+    axis ends with; a list is consumed one ``BG`` at a time. ``busy_polls`` is
+    how many ``_BG`` reads report motion after each ``BG``.
+    """
+
+    def __init__(
+        self,
+        axes="A",
+        outcomes: Optional[dict] = None,
+        busy_polls: int = 0,
+        on_reverse_limit=(),
+    ):
+        self.commands: list = []
+        self.closed = False
+        self.outcomes = {"JG": 3, "HM": 10, "PR": 1}
+        self.outcomes.update(outcomes or {})
+        self.busy_polls = busy_polls
+        self.state = {
+            axl: {
+                "SC": 1,
+                "BG": 0,
+                "LF": 1,
+                "LR": 0 if axl in on_reverse_limit else 1,
+                "HM": 1,
+                "pending": None,
+                "busy": 0,
+            }
+            for axl in axes
+        }
+
+    def open(self, connection_string: str) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed = True
+
+    def download_program(self, program: str) -> None:
+        pass
+
+    def info(self) -> str:
+        return "sim"
+
+    def version(self) -> str:
+        return "sim-1.0"
+
+    def _outcome(self, kind: str) -> int:
+        out = self.outcomes[kind]
+        return out.pop(0) if isinstance(out, list) else out
+
+    def command(self, cmd: str) -> str:
+        self.commands.append(cmd)
+        m = re.fullmatch(r"MG _(SC|BG|LF|LR|HM|MO)([A-H])", cmd)
+        if m:
+            reg, axl = m.groups()
+            if reg == "MO":
+                return "0"
+            st = self.state[axl]
+            if reg == "BG":
+                if st["busy"] > 0:
+                    st["busy"] -= 1
+                    return "1"
+                return "0"
+            return f"{st[reg]}.0000"
+        m = re.fullmatch(r"(JG|HM|PR)([A-H]).*", cmd)
+        if m:
+            self.state[m.group(2)]["pending"] = m.group(1)
+            return ""
+        m = re.fullmatch(r"BG([A-H])", cmd)
+        if m:
+            st = self.state[m.group(1)]
+            sc = self._outcome(st["pending"])
+            st["SC"] = sc
+            st["busy"] = self.busy_polls
+            st["LR"] = 0 if sc == 3 else 1
+            st["LF"] = 0 if sc == 2 else 1
+            return ""
+        if cmd == "TC1":
+            return "0 No error"
+        return "0"
+
+
+CFG = {
+    "axis_id": {"x": "A"},
+    "galil_ip_str": "10.0.0.1",
+    "count_to_mm": {"A": 0.001},
+    "axis_zero": {"A": 5.0},
+    "def_speed_count_sec": 10000,
+    "max_speed_count_sec": 25000,
+    "timeout": 5,
+}
+
+
+@pytest.fixture(autouse=True)
+def _fast_poll(monkeypatch):
+    monkeypatch.setattr(galil_motion_native, "_SWITCH_REF_POLL_S", 0.0)
+
+
+def _drv(sim: SimController, config: Optional[dict] = None):
+    d = NativeGalilMotion(config or dict(CFG), channel=sim)
+    d.connect()
+    sim.commands.clear()
+    return d
+
+
+def _moves(sim: SimController) -> list:
+    queries = ("MG ", "TC", "TP", "PA ?")
+    return [c for c in sim.commands if not c.startswith(queries)]
+
+
+def test_references_from_the_reverse_limit_and_zeros():
+    sim = SimController()
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.none]
+    assert _moves(sim) == [
+        "JGA=-10000",
+        "BGA",
+        "SPA=25000",
+        "HMA",
+        "BGA",
+        "SPA=25000",
+        "PRA=-2000",
+        "BGA",
+        "SPA=1000",
+        "HMA",
+        "BGA",
+        "SPA=10000",
+        "PRA=5000",
+        "BGA",
+        "DPA=0",
+    ]
+    assert [p["phase"] for p in out["phases"]] == [
+        "seek reverse limit",
+        "fast home",
+        "back off",
+        "slow home",
+        "move to axis_zero",
+        "zero",
+    ]
+    assert d.motor_busy is False
+
+
+def test_forward_approach_jogs_and_backs_off_positive():
+    sim = SimController(outcomes={"JG": 2})
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches(approach="forward"))
+    assert out["err_code"] == [ErrorCodes.none]
+    assert "JGA=10000" in sim.commands
+    assert "PRA=2000" in sim.commands
+
+
+def test_skips_the_seek_when_already_on_the_approach_limit():
+    sim = SimController(on_reverse_limit="A")
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.none]
+    assert not any(c.startswith("JG") for c in sim.commands)
+    assert out["switches_before"]["A"]["reverse_limit"] is True
+
+
+def test_homing_that_ends_on_a_limit_aborts_before_zeroing():
+    sim = SimController(outcomes={"HM": 2})
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.motor]
+    assert out["phases"][-1]["phase"] == "fast home"
+    assert out["phases"][-1]["axes"]["A"]["stop_code"] == 2
+    assert not any(c.startswith("DP") for c in sim.commands)
+    assert d.motor_busy is False
+
+
+def test_seek_that_does_not_reach_the_limit_aborts():
+    sim = SimController(outcomes={"JG": 4})
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.motor]
+    assert not any(c.startswith(("HM", "DP")) for c in sim.commands)
+
+
+def test_back_off_that_reaches_the_limit_aborts():
+    sim = SimController(outcomes={"PR": 3})
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.motor]
+    assert out["phases"][-1]["phase"] == "back off"
+    assert not any(c.startswith("DP") for c in sim.commands)
+
+
+def test_waits_on_BG_through_a_homing_pause():
+    # _BG reads 1 for three polls after every BG; the next phase must not be
+    # sent until it reads 0, whatever the stop code says meanwhile.
+    sim = SimController(busy_polls=3)
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.none]
+    first_bg = sim.commands.index("BGA")
+    next_move = sim.commands.index("SPA=25000", first_bg)
+    polls = sim.commands[first_bg:next_move].count("MG _BGA")
+    assert polls >= 4
+
+
+def test_motion_that_never_finishes_halts_and_times_out():
+    sim = SimController(busy_polls=10**9)
+    d = _drv(sim, dict(CFG, timeout=0.01))
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.timeout]
+    assert "STA" in sim.commands
+    assert not any(c.startswith("DP") for c in sim.commands)
+
+
+def test_rejected_begin_is_a_motor_error():
+    class Rejecting(SimController):
+        def command(self, cmd):
+            if cmd == "HMA":
+                self.commands.append(cmd)
+                raise RuntimeError("question mark returned by controller")
+            return super().command(cmd)
+
+    sim = Rejecting()
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.motor]
+    assert "TC1" in sim.commands
+    assert not any(c.startswith("DP") for c in sim.commands)
+
+
+def test_zero_axis_zero_skips_the_move():
+    sim = SimController()
+    d = _drv(sim, dict(CFG, axis_zero={"A": 0.0}))
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.none]
+    assert "PRA=0" not in sim.commands
+    assert "DPA=0" in sim.commands
+
+
+def test_two_axes_run_in_parallel_and_fail_independently():
+    sim = SimController(axes="AB", outcomes={"HM": [10, 3]})
+    cfg = dict(
+        CFG,
+        axis_id={"x": "A", "y": "B"},
+        count_to_mm={"A": 0.001, "B": 0.001},
+        axis_zero={"A": 0.0, "B": 0.0},
+    )
+    d = _drv(sim, cfg)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.none, ErrorCodes.motor]
+    assert not any(c.startswith("DP") for c in sim.commands)
+
+
+def test_missing_axis_zero_refuses_without_moving():
+    sim = SimController()
+    cfg = dict(CFG)
+    cfg.pop("axis_zero")
+    d = _drv(sim, cfg)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.not_available]
+    assert _moves(sim) == []
+
+
+def test_busy_driver_returns_in_progress():
+    sim = SimController()
+    d = _drv(sim)
+    d.motor_busy = True
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.in_progress]
+    assert _moves(sim) == []
+
+
+def test_disabled_controller_returns_error():
+    sim = SimController()
+    cfg = dict(CFG)
+    cfg.pop("galil_ip_str")
+    d = _drv(sim, cfg)
+    assert asyncio.run(d.setaxisref_switches()) == "error"
