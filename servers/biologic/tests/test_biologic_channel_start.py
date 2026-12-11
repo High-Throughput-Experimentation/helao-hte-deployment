@@ -13,7 +13,8 @@ def test_exec_writes_channel_start_epoch_s_on_success():
     ex.channel = 0
     ex.ttl_params = {"ttl": "out"}
     action = SimpleNamespace(action_params={"channel": 0}, action_name="run_CV")
-    ex.active = SimpleNamespace(action=action)
+    outputs = {}
+    ex.active = SimpleNamespace(action=action, set_output=outputs.update)
     ex.driver = SimpleNamespace(
         start_channel=lambda channel, ttl_params: SimpleNamespace(
             response="success",
@@ -26,7 +27,8 @@ def test_exec_writes_channel_start_epoch_s_on_success():
     out = asyncio.run(ex._exec())
 
     assert out["error"] == ErrorCodes.none
-    assert action.action_params["channel_start_epoch_s"] == 1234.5
+    assert outputs["channel_start_epoch_s"] == 1234.5
+    assert "channel_start_epoch_s" not in action.action_params
 
 
 def test_a_failed_start_does_not_record_a_start_epoch():
@@ -34,7 +36,8 @@ def test_a_failed_start_does_not_record_a_start_epoch():
     ex.channel = 0
     ex.ttl_params = {}
     action = SimpleNamespace(action_params={"channel": 0}, action_name="run_CV")
-    ex.active = SimpleNamespace(action=action)
+    outputs = {}
+    ex.active = SimpleNamespace(action=action, set_output=outputs.update)
     ex.driver = SimpleNamespace(
         start_channel=lambda channel, ttl_params: SimpleNamespace(
             response="failed",
@@ -46,4 +49,4 @@ def test_a_failed_start_does_not_record_a_start_epoch():
 
     asyncio.run(ex._exec())
 
-    assert "channel_start_epoch_s" not in action.action_params
+    assert "channel_start_epoch_s" not in outputs

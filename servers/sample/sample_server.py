@@ -99,7 +99,7 @@ def makeApp(server_key) -> ActionHost:
 
         The retrieved sample is appended to ``samples_in`` and a data row
         with the sample dict and error code is enqueued; the sample dict is
-        also mirrored into ``action_params['_fast_samples_in']``.
+        also mirrored into ``action_output['_fast_samples_in']``.
 
         Args:
             action: Action wrapper supplied by the orchestrator.
@@ -121,7 +121,7 @@ def makeApp(server_key) -> ActionHost:
         await active.append_sample(samples=[sample], IO="in")
         datadict = {"sample": sample.as_dict(), "error_code": error_code}
         datamodel = DataModel(data={active.base.dflt_file_conn_key(): datadict})
-        active.action.action_params.update({"_fast_samples_in": [sample.as_dict()]})
+        active.set_output(_fast_samples_in=[sample.as_dict()])
         active.enqueue_data_nowait(datamodel, action=active.action)
         finished_action = await active.finish()
         return finished_action.as_dict()
@@ -547,7 +547,7 @@ def makeApp(server_key) -> ActionHost:
         """Unload every custom position with phase-specific keep/destroy flags.
 
         Also stashes the first unloaded solid and the first unloaded liquid
-        (and that liquid's volume) into ``action_params`` for downstream
+        (and that liquid's volume) into the action output for downstream
         consumers.
 
         Args:
@@ -591,9 +591,11 @@ def makeApp(server_key) -> ActionHost:
             unloaded_vol = 0
         else:
             unloaded_vol = first_unloaded_liquid["volume_ml"]
-        active.action.action_params.update({"_unloaded_solid": first_unloaded_solid})
-        active.action.action_params.update({"_unloaded_liquid": first_unloaded_liquid})
-        active.action.action_params.update({"_unloaded_liquid_vol": unloaded_vol})
+        active.set_output(
+            _unloaded_solid=first_unloaded_solid,
+            _unloaded_liquid=first_unloaded_liquid,
+            _unloaded_liquid_vol=unloaded_vol,
+        )
         finished_act = await active.finish()
         return finished_act.as_dict()
 
@@ -611,7 +613,7 @@ def makeApp(server_key) -> ActionHost:
 
         Returns:
             The finished action dictionary; the sample dict is mirrored into
-            ``action_params['_fast_samples_in']``.
+            ``action_output['_fast_samples_in']``.
         """
         active = await ctx.begin(
             action_abbr="query_sample",
@@ -622,7 +624,7 @@ def makeApp(server_key) -> ActionHost:
         active.action.error_code = error_code
         await active.append_sample(samples=[sample], IO="in")
         datadict = {"sample": sample.as_dict(), "error_code": error_code}
-        active.action.action_params.update({"_fast_samples_in": [sample.as_dict()]})
+        active.set_output(_fast_samples_in=[sample.as_dict()])
         datamodel = DataModel(data={active.base.dflt_file_conn_key(): datadict})
         active.enqueue_data_nowait(datamodel, action=active.action)
         finished_action = await active.finish()
@@ -823,7 +825,7 @@ def makeApp(server_key) -> ActionHost:
 
         Returns:
             The finished action dictionary; the first created sample is
-            mirrored into ``action_params['_fast_sample_out']``.
+            mirrored into ``action_output['_fast_sample_out']``.
         """
         active = await ctx.begin()
         samples = await app.driver.create_samples(
@@ -838,7 +840,7 @@ def makeApp(server_key) -> ActionHost:
         datamodel = DataModel(data={active.base.dflt_file_conn_key(): datadict})
         active.enqueue_data_nowait(datamodel, action=active.action)
         if sample_out_dicts:
-            active.action.action_params["_fast_sample_out"] = sample_out_dicts[0]
+            active.set_output(_fast_sample_out=sample_out_dicts[0])
         finished_action = await active.finish()
         return finished_action.as_dict()
 
@@ -899,7 +901,7 @@ def makeApp(server_key) -> ActionHost:
     # note on archive_tray_new_position above.
     @app.action(path=f"/{server_key}/get_loaded_positions")
     async def get_positions(ctx: ActionContext):
-        """Snapshot the archive's loaded positions into ``action_params``.
+        """Snapshot the archive's loaded positions into the action output.
 
         Populates ``_positions`` (full archive dict), ``_tray_pos`` (loaded
         tray vials keyed by ``"tray,slot,vial"``), and ``_custom_pos``
@@ -927,12 +929,10 @@ def makeApp(server_key) -> ActionHost:
             customkey: custom.sample.global_label
             for customkey, custom in positions.customs_dict.items()
         }
-        active.action.action_params.update(
-            {
-                "_positions": positions.as_dict(),
-                "_tray_pos": tray_positions,
-                "_custom_pos": custom_positions,
-            }
+        active.set_output(
+            _positions=positions.as_dict(),
+            _tray_pos=tray_positions,
+            _custom_pos=custom_positions,
         )
         finished_action = await active.finish()
         return finished_action.as_dict()

@@ -115,6 +115,7 @@ class _FakeActive:
                 "exp_time": 0.0098,
                 "framerate": 98,
             },
+            action_output={},
             action_name="acquire",
             action_uuid="fake-uuid",
             exec_id=None,
@@ -122,6 +123,9 @@ class _FakeActive:
         )
         self.finished = False
         self.started_executor = None
+
+    def set_output(self, **values):
+        self.action.action_output.update(values)
 
     def start_executor(self, executor):
         self.started_executor = executor
@@ -462,6 +466,7 @@ def _fake_active(driver):
     """The subset of ``Active`` that ``Executor.__init__`` touches."""
     return SimpleNamespace(
         driver=driver,
+        set_output=lambda **kw: None,
         action=SimpleNamespace(
             action_name="fake",
             action_uuid="fake-uuid",
@@ -516,7 +521,7 @@ async def test_acquire_records_calibrated_false_on_the_channel_index():
 
     await acquire(ctx)
 
-    assert ctx.active.action.action_params["calibrated"] is False
+    assert ctx.active.action.action_output["calibrated"] is False
     # The index still sizes the columns and fills the header, so the record
     # is well-formed -- it is just indices rather than nanometres.
     assert ctx.begin_kwargs["json_data_keys"] == [
@@ -537,7 +542,7 @@ async def test_acquire_records_calibrated_true_on_a_real_axis():
 
     await acquire(ctx)
 
-    assert ctx.active.action.action_params["calibrated"] is True
+    assert ctx.active.action.action_output["calibrated"] is True
 
 
 @pytest.mark.asyncio
@@ -550,7 +555,7 @@ async def test_calibrated_defaults_to_false_on_a_driver_without_the_flag():
 
     await acquire(ctx)
 
-    assert ctx.active.action.action_params["calibrated"] is False
+    assert ctx.active.action.action_output["calibrated"] is False
 
 
 def _poll_executor(polls):
@@ -559,6 +564,8 @@ def _poll_executor(polls):
     ex.first_tick = None
     ex.first_frame_epoch_s = None
     ex.action_params = {}
+    ex.outputs = {}
+    ex.active = SimpleNamespace(set_output=ex.outputs.update)
     ex.duration = 10.0
     ex.external_trigger = False
     ex.frames_per_poll = 3
@@ -615,12 +622,12 @@ def test_first_frame_epoch_is_the_minimum_over_real_time_frames():
     )
 
     asyncio.run(ex._poll())
-    assert ex.action_params["first_frame_epoch_s"] == pytest.approx(1000.48)
+    assert ex.outputs["first_frame_epoch_s"] == pytest.approx(1000.48)
     asyncio.run(ex._poll())
-    assert ex.action_params["first_frame_epoch_s"] == pytest.approx(1000.01)
+    assert ex.outputs["first_frame_epoch_s"] == pytest.approx(1000.01)
 
 
 def test_a_driver_without_host_stamps_records_no_first_frame_epoch():
     ex = _poll_executor([{"tick_time": [1.0, 1.01], "ch_0000": [0, 0]}])
     asyncio.run(ex._poll())
-    assert "first_frame_epoch_s" not in ex.action_params
+    assert "first_frame_epoch_s" not in ex.outputs

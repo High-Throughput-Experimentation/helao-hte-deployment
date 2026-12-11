@@ -144,7 +144,10 @@ async def _run_calibrate(peaks, int_time_ms):
     )
 
     class Active:
-        action = types.SimpleNamespace(action_params=params)
+        action = types.SimpleNamespace(action_params=params, action_output={})
+
+        def set_output(self, **values):
+            self.action.action_output.update(values)
 
         async def enqueue_data_dflt(self, datadict):
             pass
@@ -157,6 +160,8 @@ async def _run_calibrate(peaks, int_time_ms):
             return Active()
 
     await endpoints["calibrate_intensity"](Ctx())
+    # the requested input is not overwritten by the adjusted integration time
+    assert params["int_time_ms"] == int_time_ms
     return app.int_times
 
 

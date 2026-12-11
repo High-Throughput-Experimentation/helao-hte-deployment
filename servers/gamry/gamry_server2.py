@@ -376,7 +376,7 @@ class GamryExec(Executor):
         """Compute summary statistics and run OCV bubble detection.
 
         Calls ``driver.cleanup``, stores the mean of the final five samples
-        of ``t_s``, ``Ewe_V``, and ``I_A`` back into ``action_params`` under
+        of ``t_s``, ``Ewe_V``, and ``I_A`` into the action output under
         ``<key>__mean_final``, and, for ``run_OCV`` actions, calls
         :func:`bubble_detection` and stores the boolean result under
         ``has_bubble``.
@@ -390,7 +390,7 @@ class GamryExec(Executor):
         for k in ["t_s", "Ewe_V", "I_A"]:
             if k in self.data_buffer:
                 meanv = np.nanmean(np.array(self.data_buffer[k])[-5:])
-                self.active.action.action_params[f"{k}__mean_final"] = meanv
+                self.active.set_output(**{f"{k}__mean_final": meanv})
 
         if self.active.action.action_name == "run_OCV":
             data_df = pd.DataFrame(self.data_buffer)
@@ -405,7 +405,7 @@ class GamryExec(Executor):
                 signal_change_thresh,
                 amplitude_thresh,
             )
-            self.active.action.action_params["has_bubble"] = has_bubble
+            self.active.set_output(has_bubble=has_bubble)
 
         error = (
             ErrorCodes.none if resp.response == "success" else ErrorCodes.critical_error
@@ -1043,7 +1043,7 @@ async def gamry_dyn_endpoints(app: ActionHost):
 
         The post-exec hook runs :func:`bubble_detection` over the recorded
         Ewe trace using the four ``*_threshold`` parameters and stores the
-        boolean result under ``action_params['has_bubble']``.
+        boolean result under ``action_output['has_bubble']``.
 
         Args:
             action: Action wrapper supplied by the orchestrator.

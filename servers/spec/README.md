@@ -67,19 +67,18 @@ Action results (in `-act.json`):
 
 | key | in | type | structure | meaning | set at |
 |---|---|---|---|---|---|
-| `peak_intensity` | `action_params` | int \| null | scalar | `peak_intensity` of the last row; `null` when the last row was an error row | `helao/deploy/hte/servers/spec/spec_server.py:294` |
+| `peak_intensity` | `action_output` | int \| null | scalar | `peak_intensity` of the last row; `null` when the last row was an error row | `helao/deploy/hte/servers/spec/spec_server.py:294` |
 
 ### `calibrate_intensity` (action)
 
-Queues one spectrum row for the initial acquisition (`helao/deploy/hte/servers/spec/spec_server.py:344`) and one per integration-time adjustment (`:373`); data file `OPT-*.jsonl` (+ `.meta.json`). It reads `specdict["peak_intensity"]` unguarded (`:345`, `:374`), so an error row raises `KeyError` out of the endpoint.
+Queues one spectrum row for the initial acquisition (`helao/deploy/hte/servers/spec/spec_server.py:341`) and one per integration-time adjustment (`:369`); data file `OPT-*.jsonl` (+ `.meta.json`). It reads `specdict["peak_intensity"]` unguarded (`:343`, `:373`), so an error row raises `KeyError` out of the endpoint.
 
 Action results (in `-act.json`):
 
 | key | in | type | structure | meaning | set at |
 |---|---|---|---|---|---|
-| `int_time_ms` | `action_params` | int | scalar | the caller's input is overwritten with each adjusted integration time (`spec_params` is `action_params` itself, not a copy), so the recorded value is the last one tried | `helao/deploy/hte/servers/spec/spec_server.py:372` |
-| `peak_intensity` | `action_params` | int | scalar | peak intensity of the last spectrum | `helao/deploy/hte/servers/spec/spec_server.py:379` |
-| `calibrated_int_time_ms` | `action_params` | int | scalar | final integration time, capped at `max_integration_time` | `helao/deploy/hte/servers/spec/spec_server.py:380` |
+| `peak_intensity` | `action_output` | int | scalar | peak intensity of the last spectrum | `helao/deploy/hte/servers/spec/spec_server.py:377-379` |
+| `calibrated_int_time_ms` | `action_output` | int | scalar | final integration time, capped at `max_integration_time` | `helao/deploy/hte/servers/spec/spec_server.py:377-379` |
 
 ### `acquire_spec_extrig` (action)
 
@@ -116,4 +115,4 @@ Returns `app.driver.pxwl` to the caller (`helao/deploy/hte/servers/spec/spec_ser
 
 ## Notes
 
-- `calibrate_intensity` reads `specdict["peak_intensity"]` unguarded (`helao/deploy/hte/servers/spec/spec_server.py:345`, `:374`), but `acquire_spec_adv` returns `{"error_code": "not_available"}` without that key on a failed read (`helao/deploy/hte/servers/spec/spectral_products_driver.py:374`, `:379`, `:381`), so a failed read raises `KeyError`.
+- `calibrate_intensity` reads `specdict["peak_intensity"]` unguarded (`helao/deploy/hte/servers/spec/spec_server.py:343`, `:373`), but `acquire_spec_adv` returns `{"error_code": "not_available"}` without that key on a failed read (`helao/deploy/hte/servers/spec/spectral_products_driver.py:374`, `:379`, `:381`), so a failed read raises `KeyError`.

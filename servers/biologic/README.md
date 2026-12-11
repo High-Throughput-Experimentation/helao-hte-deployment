@@ -20,7 +20,7 @@ Host-level keys every server accepts: see docs/config-schema.md ("Group conventi
 
 | key | req | type | default | meaning / allowed values | read at |
 |---|---|---|---|---|---|
-| `pstat_backend` | no | str | `"eclib"` | Backend driver: `"eclib"`, `"olecom"` or `"eclib2"`. Any other value raises `ValueError` when the app is built. | `helao/deploy/hte/servers/biologic/biologic_server.py:1033` |
+| `pstat_backend` | no | str | `"eclib"` | Backend driver: `"eclib"`, `"olecom"` or `"eclib2"`. Any other value raises `ValueError` when the app is built. | `helao/deploy/hte/servers/biologic/biologic_server.py:1038` |
 
 All other keys are read by the selected backend's driver, below. A key set for another backend is ignored.
 
@@ -101,9 +101,9 @@ params:
 
 ## Outputs
 
-Every technique action runs `BiologicExec` (`helao/deploy/hte/servers/biologic/biologic_server.py:67`) through the framework default data connection: one JSON object per queued message, file `<action_abbr>-<orch_submit_order>.<action_order>.<action_retry>.<action_split>__<n>.jsonl` plus `.meta.json` header (`helao/hexagon/adapters/native/data_file.py:172`, `:288`). Each `_poll` queues the backend's `get_data` result as one row, so every value in a row is a list with one entry per sample read in that poll (`biologic_server.py:299`; queued at `helao/hexagon/app/executor_runner.py:129-136`). Columns are the keys of the first message queued (`helao/hexagon/adapters/native/data_stream.py:338-349`). Non-finite floats are written as `null` (`helao/helpers/to_json.py:30`), so a column that can hold NaN is typed `float | null`.
+Every technique action runs `BiologicExec` (`helao/deploy/hte/servers/biologic/biologic_server.py:67`) through the framework default data connection: one JSON object per queued message, file `<action_abbr>-<orch_submit_order>.<action_order>.<action_retry>.<action_split>__<n>.jsonl` plus `.meta.json` header (`helao/hexagon/adapters/native/data_file.py:172`, `:288`). Each `_poll` queues the backend's `get_data` result as one row, so every value in a row is a list with one entry per sample read in that poll (`biologic_server.py:304`; queued at `helao/hexagon/app/executor_runner.py:129-136`). Columns are the keys of the first message queued (`helao/hexagon/adapters/native/data_stream.py:338-349`). Non-finite floats are written as `null` (`helao/helpers/to_json.py:30`), so a column that can hold NaN is typed `float | null`.
 
-`action_abbr` per endpoint: `run_CA` `CA` (`biologic_server.py:429`), `run_CP` `CP` (`:466`), `run_CV` `CV` (`:517`), `run_OCV` `OCV` (`:549`), `run_PEIS` `PEIS` (`:589`), `run_GEIS` `GEIS` (`:628`), `run_CAOCV` `CAOCV` (`:666`), `run_CALIMIT` `CALIM` (`:716`), `run_CPLIMIT` `CPLIM` (`:774`), `run_SPEIS` `SPEIS` (`:820`), `run_SGEIS` `SGEIS` (`:871`), `run_plan` `PLAN` (`:938`), `run_protocol` `PROT` (`:970`).
+`action_abbr` per endpoint: `run_CA` `CA` (`biologic_server.py:434`), `run_CP` `CP` (`:471`), `run_CV` `CV` (`:522`), `run_OCV` `OCV` (`:554`), `run_PEIS` `PEIS` (`:594`), `run_GEIS` `GEIS` (`:633`), `run_CAOCV` `CAOCV` (`:671`), `run_CALIMIT` `CALIM` (`:721`), `run_CPLIMIT` `CPLIM` (`:779`), `run_SPEIS` `SPEIS` (`:825`), `run_SGEIS` `SGEIS` (`:876`), `run_plan` `PLAN` (`:943`), `run_protocol` `PROT` (`:975`).
 
 Which techniques a backend serves: `eclib` serves all of `OCV`, `CA`, `CP`, `CV`, `PEIS`, `GEIS`, `CAOCV`, `CALIMIT`, `CPLIMIT`, `SPEIS`, `SGEIS` (`helao/deploy/hte/servers/biologic/biologic/data.py:186-198`); `olecom` has the techniques in `OLE_TECHS` (`helao/deploy/hte/servers/biologic/biologic_ole/technique.py:352`; not `CALIMIT`, `CPLIMIT`, `SPEIS`, `SGEIS`); `eclib2` serves `OCV`, `CA`, `CP`, `CV`, `PEIS`, `GEIS`, `CAOCV` (`helao/deploy/hte/servers/biologic/biologic_eclib2/technique.py:60-67`). An endpoint whose technique the active backend lacks fails at technique resolution and writes no data.
 
@@ -113,7 +113,13 @@ Added by the executor to every non-empty poll, on all three backends:
 
 | field | type | structure | unit | meaning | written at |
 |---|---|---|---|---|---|
-| `channel` | int | list[int] | none | channel index of the action, repeated once per sample | `helao/deploy/hte/servers/biologic/biologic_server.py:286` |
+| `channel` | int | list[int] | none | channel index of the action, repeated once per sample | `helao/deploy/hte/servers/biologic/biologic_server.py:291` |
+
+Action result set by the executor on every technique action, on all three backends:
+
+| key | in | type | structure | meaning | set at |
+|---|---|---|---|---|---|
+| `channel_start_epoch_s` | `action_output` | float | scalar | raw `time.time()` taken when the backend's channel start returned (the driver's `start_time`, else `time.time()`, `helao/deploy/hte/servers/biologic/biologic_server.py:187`); absent when the start failed | `helao/deploy/hte/servers/biologic/biologic_server.py:198` |
 
 ### `run_OCV` (action)
 
@@ -144,15 +150,15 @@ Action results (in `-act.json`), set at run time by the endpoint after `ctx.begi
 
 | key | in | type | structure | meaning | set at |
 |---|---|---|---|---|---|
-| `AcqInterval__A` | `action_params` | float | scalar | fixed `10.0`; `run_CA` and `run_CALIMIT` | `helao/deploy/hte/servers/biologic/biologic_server.py:430`, `:717` |
-| `AcqInterval__V` | `action_params` | float | scalar | fixed `10.0` for `run_CP`, `run_OCV`, `run_CPLIMIT`; for `run_CV` `AcqInterval__s * ScanRate__V_s` | `biologic_server.py:467`, `:550`, `:775`, `:513-516` |
-| `CA_AcqInterval__A` | `action_params` | float | scalar | fixed `10.0`; `run_CAOCV` only | `biologic_server.py:667` |
-| `OCV_AcqInterval__V` | `action_params` | float | scalar | fixed `10.0`; `run_CAOCV` only | `biologic_server.py:668` |
-| `Cycles` | `action_params` | int | scalar | `run_CV` only: the requested value minus 1 ("additional cycles") | `biologic_server.py:512` |
-| `t_s__mean_final` | `action_params` | float \| null | scalar | `nanmean` of the last 5 `t_s` samples; present only when the data buffer holds `t_s`; NaN is written as `null` by the orjson record writer (`helao/helpers/meta_io.py:60`) | `biologic_server.py:325` |
-| `Ewe_V__mean_final` | `action_params` | float \| null | scalar | same for `Ewe_V` | `biologic_server.py:325` |
-| `I_A__mean_final` | `action_params` | float \| null | scalar | same for `I_A`; absent for `run_OCV` (no `I_A` column) | `biologic_server.py:325` |
-| `has_bubble` | `action_params` | bool | scalar | `run_OCV` only: result of `bubble_detection` on the buffered data, with the `RSD_threshold`, `simple_threshold`, `signal_change_threshold`, `amplitude_threshold` params (default `1` each) | `biologic_server.py:340` |
+| `AcqInterval__A` | `action_params` | float | scalar | fixed `10.0`; `run_CA` and `run_CALIMIT` | `helao/deploy/hte/servers/biologic/biologic_server.py:435`, `:722` |
+| `AcqInterval__V` | `action_params` | float | scalar | fixed `10.0` for `run_CP`, `run_OCV`, `run_CPLIMIT`; for `run_CV` `AcqInterval__s * ScanRate__V_s` | `biologic_server.py:472`, `:555`, `:780`, `:518-521` |
+| `CA_AcqInterval__A` | `action_params` | float | scalar | fixed `10.0`; `run_CAOCV` only | `biologic_server.py:672` |
+| `OCV_AcqInterval__V` | `action_params` | float | scalar | fixed `10.0`; `run_CAOCV` only | `biologic_server.py:673` |
+| `Cycles` | `action_params` | int | scalar | `run_CV` only: the requested value minus 1 ("additional cycles") | `biologic_server.py:517` |
+| `t_s__mean_final` | `action_output` | float \| null | scalar | `nanmean` of the last 5 `t_s` samples; present only when the data buffer holds `t_s`; NaN is written as `null` by the orjson record writer (`helao/helpers/meta_io.py:60`) | `biologic_server.py:330` |
+| `Ewe_V__mean_final` | `action_output` | float \| null | scalar | same for `Ewe_V` | `biologic_server.py:330` |
+| `I_A__mean_final` | `action_output` | float \| null | scalar | same for `I_A`; absent for `run_OCV` (no `I_A` column) | `biologic_server.py:330` |
+| `has_bubble` | `action_output` | bool | scalar | `run_OCV` only: result of `bubble_detection` on the buffered data, with the `RSD_threshold`, `simple_threshold`, `signal_change_threshold`, `amplitude_threshold` params (default `1` each) | `biologic_server.py:345` |
 
 (`*__mean_final` is written for every technique action, `run_plan` and `run_protocol` included, for whichever of `t_s`, `Ewe_V`, `I_A` the run produced; the table lists the three keys once.)
 
@@ -188,7 +194,7 @@ Data file `PLAN-*.jsonl` (+ `.meta.json`). Columns are the union of the entries'
 
 ### `run_protocol` (action, `olecom` only)
 
-`BiologicProtocolExec` (`biologic_server.py:354`); data file `PROT-*.jsonl` (+ `.meta.json`). The columns are chosen from the loaded technique code (`helao/deploy/hte/servers/biologic/biologic_ole/technique.py:515-540`): the DC set above, the EIS set above, or `t_s`, `Ewe_V`, `I_A` only for an unrecognized code, plus `channel`. Types as for olecom above. Action results: `t_s__mean_final`, `Ewe_V__mean_final`, `I_A__mean_final` as above.
+`BiologicProtocolExec` (`biologic_server.py:359`); data file `PROT-*.jsonl` (+ `.meta.json`). The columns are chosen from the loaded technique code (`helao/deploy/hte/servers/biologic/biologic_ole/technique.py:515-540`): the DC set above, the EIS set above, or `t_s`, `Ewe_V`, `I_A` only for an unrecognized code, plus `channel`. Types as for olecom above. Action results: `t_s__mean_final`, `Ewe_V__mean_final`, `I_A__mean_final` as above.
 
 ### `eclib`-only live-state columns
 
@@ -205,20 +211,20 @@ Data file `PLAN-*.jsonl` (+ `.meta.json`). Columns are the union of the entries'
 | `_Ece` | float | list[float] | V | instantaneous Ece | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_EceRangeMin` | float | list[float] | V | Ece range minimum | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_EceRangeMax` | float | list[float] | V | Ece range maximum | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
-| `_Eoverflow` | int | list[int] | none | Ewe overflow flag | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
+| `_Eoverflow` | int | list[int] | none | "Potential overflow" flag (EC-Lab Development Package manual); one value per poll, copied onto every row of it; non-zero is set and the live plots mark it (`helao/deploy/hte/servers/biologic/overflow.py`) | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_I` | float | list[float] | A | instantaneous current | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_IRange` | int | list[int] | none | current range code | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
-| `_Ioverflow` | int | list[int] | none | current overflow flag | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
+| `_Ioverflow` | int | list[int] | none | "Current overflow" flag; one value per poll, copied onto every row of it; non-zero is set and the live plots mark it (`helao/deploy/hte/servers/biologic/overflow.py`) | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_ElapsedTime` | float | list[float] | s | elapsed time | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_Freq` | float | list[float] | Hz | instantaneous frequency | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_Rcomp` | float | list[float] | ohm | compensated resistance | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
-| `_Saturation` | int | list[int] | none | saturation flag | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
+| `_Saturation` | int | list[int] | none | "E or/and I saturation" flag; one value per poll, copied onto every row of it; non-zero is set and the live plots mark it (`helao/deploy/hte/servers/biologic/overflow.py`) | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_OptErr` | int | list[int] | none | option error code | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 | `_OptPos` | int | list[int] | none | option position | `helao/deploy/hte/servers/biologic/biologic/driver.py:694` |
 
 ### Files moved into the action directory (`olecom` only)
 
-At `cleanup` the driver moves the run's `.mps`, `.mpr` and `.mpt` files into the action output directory (`helao/deploy/hte/servers/biologic/biologic_ole/driver.py:692-716`, called from `cleanup` at `helao/deploy/hte/servers/biologic/biologic_ole/driver.py:725`) and returns their paths as `data["files"]` (`helao/deploy/hte/servers/biologic/biologic_ole/driver.py:734`). `BiologicExec._post_exec` registers each with `track_file` as file type `biologic_<suffix>` (`biologic_mps`, `biologic_mpr`, `biologic_mpt`) with the action's `samples_in` (`helao/deploy/hte/servers/biologic/biologic_server.py:315-319`), so they are in the record's `files` list and the syncer uploads them. `run_protocol` also copies the unpatched protocol file into the run directory first (`helao/deploy/hte/servers/biologic/biologic_ole/driver.py:505`), so it ships too. When `setup`/`setup_protocol` fails, the patched `.mps` is moved but no `_post_exec` runs, so that file stays local and unregistered. The `eclib` and `eclib2` backends ship no such files (their `setup` takes `output_dir` and never uses it: `helao/deploy/hte/servers/biologic/biologic/driver.py:436`, `helao/deploy/hte/servers/biologic/biologic_eclib2/driver.py:295`).
+At `cleanup` the driver moves the run's `.mps`, `.mpr` and `.mpt` files into the action output directory (`helao/deploy/hte/servers/biologic/biologic_ole/driver.py:692-716`, called from `cleanup` at `helao/deploy/hte/servers/biologic/biologic_ole/driver.py:725`) and returns their paths as `data["files"]` (`helao/deploy/hte/servers/biologic/biologic_ole/driver.py:734`). `BiologicExec._post_exec` registers each with `track_file` as file type `biologic_<suffix>` (`biologic_mps`, `biologic_mpr`, `biologic_mpt`) with the action's `samples_in` (`helao/deploy/hte/servers/biologic/biologic_server.py:320-324`), so they are in the record's `files` list and the syncer uploads them. `run_protocol` also copies the unpatched protocol file into the run directory first (`helao/deploy/hte/servers/biologic/biologic_ole/driver.py:505`), so it ships too. When `setup`/`setup_protocol` fails, the patched `.mps` is moved but no `_post_exec` runs, so that file stays local and unregistered. The `eclib` and `eclib2` backends ship no such files (their `setup` takes `output_dir` and never uses it: `helao/deploy/hte/servers/biologic/biologic/driver.py:436`, `helao/deploy/hte/servers/biologic/biologic_eclib2/driver.py:295`).
 
 | file | format | name pattern | meaning | written at |
 |---|---|---|---|---|
@@ -229,11 +235,11 @@ At `cleanup` the driver moves the run's `.mps`, `.mpr` and `.mpt` files into the
 
 ### `get_meas_status` (action)
 
-Intended to queue one row `{"status": <str>}` from `app.driver.dtaqsink.status` (`helao/deploy/hte/servers/biologic/biologic_server.py:1086`; `enqueue_data_dflt`, `helao/hexagon/adapters/native/data_stream.py:112`), but no backend defines `dtaqsink`, so the call raises `AttributeError` before the row is queued (see Notes). No action results.
+Intended to queue one row `{"status": <str>}` from `app.driver.dtaqsink.status` (`helao/deploy/hte/servers/biologic/biologic_server.py:1091`; `enqueue_data_dflt`, `helao/hexagon/adapters/native/data_stream.py:112`), but no backend defines `dtaqsink`, so the call raises `AttributeError` before the row is queued (see Notes). No action results.
 
 | field | type | structure | unit | meaning | written at |
 |---|---|---|---|---|---|
-| `status` | unknown (dynamic) | scalar per row | none | dtaq sink status; the attribute does not exist, so the type is unknowable and the row is never written | `helao/deploy/hte/servers/biologic/biologic_server.py:1086` |
+| `status` | unknown (dynamic) | scalar per row | none | dtaq sink status; the attribute does not exist, so the type is unknowable and the row is never written | `helao/deploy/hte/servers/biologic/biologic_server.py:1091` |
 
 ### `stop` (action) and `/stop_private`
 
@@ -243,6 +249,7 @@ No data files or action results.
 
 - `num_channels` defaults differ: the `eclib` and `olecom` drivers default to 12, the `eclib2` driver to 1, and the visualizer to 1. A station driving more than one channel on `eclib` or `olecom` without setting the key gets 12 driver channels but a one-channel visualizer.
 - The `biologic_ole/driver.py` module docstring says "all optional except `address`", but the code gives `address` a default (`192.168.200.240`) on `eclib` and `olecom`.
-- `biologic_server.py:389` writes `server_params["allow_concurrent_actions"] = False` at startup; a config value for it is overwritten.
-- `get_meas_status` reads `app.driver.dtaqsink.status` (`helao/deploy/hte/servers/biologic/biologic_server.py:1086`), but no backend defines `dtaqsink`, so the action raises `AttributeError` and queues no row.
+- `biologic_server.py:394` writes `server_params["allow_concurrent_actions"] = False` at startup; a config value for it is overwritten.
+- `get_meas_status` reads `app.driver.dtaqsink.status` (`helao/deploy/hte/servers/biologic/biologic_server.py:1091`), but no backend defines `dtaqsink`, so the action raises `AttributeError` and queues no row.
 - `P_W` is signed `Ewe*I` on `eclib` and `eclib2` but `abs(Ewe*I)` on `olecom` (`helao/deploy/hte/servers/biologic/biologic_ole/mpr_cursor.py:131`), and `cycle` and `process` are `int` on the SDK backends but `float` on `olecom`; the column names match across backends, the values do not.
+- Only the `eclib` backend emits `_Ioverflow`, `_Eoverflow` and `_Saturation`, so overflow markers appear on its live plots only. A flag is read once per poll, so a marker covers every point of that poll, not the exact sample that overflowed.

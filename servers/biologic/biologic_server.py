@@ -195,9 +195,7 @@ class BiologicExec(Executor):
                 # epoch_s uses. Private-deployment interpolators prefer this
                 # over the CV file-open header epoch, which is several hundred
                 # ms earlier (technique load) and NTP-corrected.
-                self.active.action.action_params["channel_start_epoch_s"] = (
-                    self.start_time
-                )
+                self.active.set_output(channel_start_epoch_s=self.start_time)
                 LOGGER.info("BiologicExec measurement started.")
             else:
                 # Logged unconditionally until 2026-09-18, so a station log
@@ -311,9 +309,9 @@ class BiologicExec(Executor):
     async def _post_exec(self) -> dict:
         """Clean up the channel and post-process the buffered data.
 
-        Stores the trailing mean of ``t_s``/``Ewe_V``/``I_A`` on the action
-        params and, for OCV runs, evaluates :func:`bubble_detection` and sets
-        ``has_bubble`` on the action params.
+        Stores the trailing mean of ``t_s``/``Ewe_V``/``I_A`` in the action
+        output and, for OCV runs, evaluates :func:`bubble_detection` and sets
+        ``has_bubble`` in the action output.
         """
         LOGGER.info("BiologicExec running post_exec.")
         resp = self.driver.cleanup(self.channel)
@@ -329,7 +327,7 @@ class BiologicExec(Executor):
         for k in ["t_s", "Ewe_V", "I_A"]:
             if k in self.data_buffer:
                 meanv = np.nanmean(np.array(self.data_buffer[k])[-5:])
-                self.active.action.action_params[f"{k}__mean_final"] = meanv
+                self.active.set_output(**{f"{k}__mean_final": meanv})
 
         if self.active.action.action_name == "run_OCV":
             data_df = pd.DataFrame(self.data_buffer)
@@ -344,7 +342,7 @@ class BiologicExec(Executor):
                 signal_change_thresh,
                 amplitude_thresh,
             )
-            self.active.action.action_params["has_bubble"] = has_bubble
+            self.active.set_output(has_bubble=has_bubble)
 
         error = (
             ErrorCodes.none if resp.response == "success" else ErrorCodes.critical_error

@@ -19,7 +19,7 @@ Host-level keys every server accepts: see docs/config-schema.md ("Group conventi
 
 | key | req | type | default | meaning / allowed values | read at |
 |---|---|---|---|---|---|
-| `wl_source` | no | str | `"spectrograph"` | Driver variant. `"spectrograph"`: wavelength axis from the ATSpectrograph `GetCalibration`. `"calibration"`: axis from a lamp-calibration fit persisted under `<STATES>`; no spectrograph needed. Any other value raises `ValueError` when the app is built. | `helao/deploy/hte/servers/andor/andor_server.py:548` |
+| `wl_source` | no | str | `"spectrograph"` | Driver variant. `"spectrograph"`: wavelength axis from the ATSpectrograph `GetCalibration`. `"calibration"`: axis from a lamp-calibration fit persisted under `<STATES>`; no spectrograph needed. Any other value raises `ValueError` when the app is built. | `helao/deploy/hte/servers/andor/andor_server.py:573` |
 | `dev_id` | no | int | `0` | Index of the camera to open through the SDK. | `helao/deploy/hte/servers/andor/driver.py:130` |
 | `states_root` | no | str (path) | `"STATES"` (cwd-relative, logs a WARNING) | Directory holding the persisted wavelength calibration file. Used only when the host provides no `states_root` of its own; the host value wins. | `helao/deploy/hte/servers/andor/driver.py:166` |
 | `host` | no | str | `socket.gethostname()` | Host name used in the calibration file name `<host>_<server_key>_andor_wl_calib.json`. | `helao/deploy/hte/servers/andor/driver.py:174` |
@@ -39,23 +39,24 @@ Every action here writes through the framework default data connection: one JSON
 
 ### `acquire` (action)
 
-Runs `AndorAcquire` (`helao/deploy/hte/servers/andor/andor_server.py:404`); `action_abbr` is `ANDORSPEC` (`andor_server.py:403`). Each `_poll` that receives frames queues one row holding that poll's batch, so each value is a list with one entry per frame (up to `frames_per_poll`) (`andor_server.py:295`). Refused with no file when the driver has no wavelength axis (`andor_server.py:362-374`).
+Runs `AndorAcquire` (`helao/deploy/hte/servers/andor/andor_server.py:429`); `action_abbr` is `ANDORSPEC` (`andor_server.py:428`). Each `_poll` that receives frames queues one row holding that poll's batch, so each value is a list with one entry per frame (up to `frames_per_poll`) (`andor_server.py:320`). Refused with no file when the driver has no wavelength axis (`andor_server.py:387-399`).
 
 Data file `ANDORSPEC-*.jsonl` (+ `.meta.json`), one row per poll:
 
 | field | type | structure | unit | meaning | written at |
 |---|---|---|---|---|---|
-| `tick_time` | float | list[float] | s | camera hardware timestamp of each frame (`timestamp / clock_hz`) | `helao/deploy/hte/servers/andor/driver.py:1000-1001` |
-| `ch_<n>` (`ch_0000`..) | int | list[int] | detector counts | intensity of detector column `<n>` per frame; `<n>` runs over `range(wl_arr.size)`, zero-padded to 4 digits, `wl_arr` being the driver's live wavelength axis (width of the sensor) | `helao/deploy/hte/servers/andor/driver.py:1003-1004` |
+| `elapsed_time_s` | float | list[float] | s | camera hardware timestamp of each frame (`timestamp / clock_hz`, `helao/deploy/hte/servers/andor/driver.py:1004-1005`) minus that of the action's first frame | `helao/deploy/hte/servers/andor/andor_server.py:300`, `:312` |
+| `ch_<n>` (`ch_0000`..) | int | list[int] | detector counts | intensity of detector column `<n>` per frame; `<n>` runs over `range(wl_arr.size)`, zero-padded to 4 digits, `wl_arr` being the driver's live wavelength axis (width of the sensor) | `helao/deploy/hte/servers/andor/driver.py:1007-1008` |
 
-`.meta.json` header, set at `andor_server.py:379-387`: `column_headings` is `["elapsed_time_s", "ch_0000", ...]` and `optional.wl` is `list[float]`, the wavelength axis in nm (the channel index `0..n-1` when `calibrated` is `False`). `elapsed_time_s` is declared in the header but no row carries it: rows carry `tick_time` (see Notes).
+`.meta.json` header, set at `andor_server.py:404-412`: `column_headings` is `["elapsed_time_s", "ch_0000", ...]` and `optional.wl` is `list[float]`, the wavelength axis in nm (the channel index `0..n-1` when `calibrated` is `False`). The driver's `tick_time` and `host_epoch_s` columns are dropped before the row is queued (`andor_server.py:313-319`).
 
 Action results (in `-act.json`):
 
 | key | in | type | structure | meaning | set at |
 |---|---|---|---|---|---|
-| `action_path` | `action_params` | str | scalar | `action_output_dir` of the action | `helao/deploy/hte/servers/andor/andor_server.py:224` |
-| `calibrated` | `action_params` | bool | scalar | `False` when the wavelength axis is the channel index, `True` for a real calibration; written on both paths | `helao/deploy/hte/servers/andor/andor_server.py:392` |
+| `action_path` | `action_output` | str | scalar | `action_output_dir` of the action | `helao/deploy/hte/servers/andor/andor_server.py:224` |
+| `first_frame_epoch_s` | `action_output` | float | scalar | raw `time.time()` estimate of frame 0: the minimum over all polls of each frame's host arrival time (`host_epoch_s`, `helao/deploy/hte/servers/andor/driver.py:999`) minus its `elapsed_time_s`; absent when no poll returned frames | `helao/deploy/hte/servers/andor/andor_server.py:311` |
+| `calibrated` | `action_output` | bool | scalar | `False` when the wavelength axis is the channel index, `True` for a real calibration; written on both paths | `helao/deploy/hte/servers/andor/andor_server.py:417` |
 
 ### `cancel_acquire` (action)
 
@@ -67,7 +68,7 @@ No data files or action results.
 
 ### `cooling` (action)
 
-Runs `AndorCooling` (`helao/deploy/hte/servers/andor/andor_server.py:449`). Each `_poll` queues one row (`andor_server.py:104-108`); the data file is `<action_abbr>-*.jsonl` (+ `.meta.json`). A poll with no temperature reading or a `Fault` status returns `errored` and ends the action with `critical_error` (`andor_server.py:87-96`), queueing no row.
+Runs `AndorCooling` (`helao/deploy/hte/servers/andor/andor_server.py:474`). Each `_poll` queues one row (`andor_server.py:104-108`); the data file is `<action_abbr>-*.jsonl` (+ `.meta.json`). A poll with no temperature reading or a `Fault` status returns `errored` and ends the action with `critical_error` (`andor_server.py:87-96`), queueing no row.
 
 | field | type | structure | unit | meaning | written at |
 |---|---|---|---|---|---|
@@ -77,7 +78,7 @@ No action results.
 
 ### `adjust_nd` (action)
 
-Refused with no data when the driver is not the spectrograph variant (`wl_source: calibration`; `andor_server.py:458-466`). Otherwise `AndorAdjustND._exec` queues one row (`andor_server.py:143`) from `AndorSpectrographDriver.adjust_ND`; the data file is `<action_abbr>-*.jsonl` (+ `.meta.json`). The row is `{}` (so nothing is queued) when the spectrograph does not initialise, and `max_array` and `optimality_array` stay zero when no filter wheel is present.
+Refused with no data when the driver is not the spectrograph variant (`wl_source: calibration`; `andor_server.py:483-491`). Otherwise `AndorAdjustND._exec` queues one row (`andor_server.py:143`) from `AndorSpectrographDriver.adjust_ND`; the data file is `<action_abbr>-*.jsonl` (+ `.meta.json`). The row is `{}` (so nothing is queued) when the spectrograph does not initialise, and `max_array` and `optimality_array` stay zero when no filter wheel is present.
 
 | field | type | structure | unit | meaning | written at |
 |---|---|---|---|---|---|
@@ -89,7 +90,7 @@ No action results.
 
 ### `calibrate_wl` (action)
 
-Runs `AndorCalibrateWavelength` (`helao/deploy/hte/servers/andor/andor_server.py:517`, `:176-196`); queues one row from `AndorDriver.run_wl_calibration` (`andor_server.py:196`), data file `<action_abbr>-*.jsonl` (+ `.meta.json`). The row is `{"applied": false}` plus the keys listed under "refused" when the fit is rejected, and `{}` (nothing queued) after an unexpected exception (`driver.py:433-436`).
+Runs `AndorCalibrateWavelength` (`helao/deploy/hte/servers/andor/andor_server.py:542`, `:176-196`); queues one row from `AndorDriver.run_wl_calibration` (`andor_server.py:196`), data file `<action_abbr>-*.jsonl` (+ `.meta.json`). The row is `{"applied": false}` plus the keys listed under "refused" when the fit is rejected, and `{}` (nothing queued) after an unexpected exception (`driver.py:433-436`).
 
 | field | type | structure | unit | meaning | written at |
 |---|---|---|---|---|---|
@@ -112,13 +113,12 @@ No action results.
 
 ### `/set_wl_from_pairs` (private endpoint, not an action)
 
-Writes no action record and no data file; it writes the same calibration file (`helao/deploy/hte/servers/andor/driver.py:246`, `wl_calibration.py:125`) and returns the driver's response dict (`andor_server.py:652-656`). Its `data` carries `coeffs`, `domain`, `degree`, `n_pairs`, `fit_rms_nm`, `max_residual_nm`, `wl_min_nm`, `wl_max_nm`, `path`, `applied` (`driver.py:260-273`).
+Writes no action record and no data file; it writes the same calibration file (`helao/deploy/hte/servers/andor/driver.py:246`, `wl_calibration.py:125`) and returns the driver's response dict (`andor_server.py:677-681`). Its `data` carries `coeffs`, `domain`, `degree`, `n_pairs`, `fit_rms_nm`, `max_residual_nm`, `wl_min_nm`, `wl_max_nm`, `path`, `applied` (`driver.py:260-273`).
 
 `/get_wl`, `/stop_private`: no data files or action results.
 
 ## Notes
 
-- `andor_dyn_endpoints` writes `server_params["allow_concurrent_actions"] = False` at startup (`andor_server.py:323`); a config value for it is overwritten.
+- `andor_dyn_endpoints` writes `server_params["allow_concurrent_actions"] = False` at startup (`andor_server.py:348`); a config value for it is overwritten.
 - `driver.py:158-165` says a driver built as `driver_class(config=self.server_params)` has no `_base_hook`, so `states_root` may fall through to the cwd-relative default. Whether that happens in a launched server was not checked here; set `states_root` explicitly if the WARNING appears.
-- `acquire` declares `elapsed_time_s` as the first column in the header (`helao/deploy/hte/servers/andor/andor_server.py:376`, `:384`), but `AndorDriver.get_data` queues `tick_time` (`helao/deploy/hte/servers/andor/driver.py:1001`); the rows never contain `elapsed_time_s`.
 - `CLAUDE.md` in this folder still says `/ANDOR/adjust_nd` has never worked because `AndorAdjustND` binds no driver; the class now binds it in its `__init__` (`helao/deploy/hte/servers/andor/andor_server.py:132`).

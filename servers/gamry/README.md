@@ -55,25 +55,26 @@ Data file `<action_abbr>-*.jsonl` (+ `.meta.json`), one row per poll that return
 | `Vu` | float | list[float] | V | uncompensated potential; all except `OCV` | `helao/deploy/hte/servers/gamry/dtaq.py:56` |
 | `Vm` | float | list[float] | V | measured potential; `OCV` only | `helao/deploy/hte/servers/gamry/dtaq.py:190` |
 | `I_A` | float | list[float] | A | current; all except `OCV` | `helao/deploy/hte/servers/gamry/dtaq.py:57` |
+| `Q_C` | float | list[float] | C | charge accumulated since the start of the technique; `CA` and `CP` only | `helao/deploy/hte/servers/gamry/dtaq.py:129` |
 | `Vsig` | float | list[float] | V | signal-generator potential | `helao/deploy/hte/servers/gamry/dtaq.py:58` |
 | `Ach_V` | float | list[float] | V | auxiliary analog channel | `helao/deploy/hte/servers/gamry/dtaq.py:59` |
 | `IERange` | float | list[float] | none | current-range code at the sample; all except `OCV` | `helao/deploy/hte/servers/gamry/dtaq.py:60` |
-| `Overload_HEX` | float | list[float] | none | overload bit field | `helao/deploy/hte/servers/gamry/dtaq.py:61` |
-| `StopTest` | float | list[float] | none | stop-test flag; all except `RCA` | `helao/deploy/hte/servers/gamry/dtaq.py:62` |
+| `Overload_HEX` | float | list[float] | none | 13-bit active-low overload code: `0x1FFF` (8191) on a normal point, a cleared bit marks a condition; decoded into marker categories by `helao/deploy/hte/servers/gamry/overload.py` (names provisional) | `helao/deploy/hte/servers/gamry/dtaq.py:61` |
+| `StopTest` | float | list[float] | none | stop-test flag, non-zero once a `SetStop*` criterion has fired; all except `RCA` | `helao/deploy/hte/servers/gamry/dtaq.py:62` |
 | `Cycle` | float | list[float] | none | cycle number; `CV` only | `helao/deploy/hte/servers/gamry/dtaq.py:166` |
-| `unknown1` | float | list[float] | unknown (dynamic) | unnamed Gamry column; present in every technique | `helao/deploy/hte/servers/gamry/dtaq.py:63` |
+| `unknown1` | float | list[float] | unknown (dynamic) | unnamed Gamry column; every technique except `CA` and `CP` | `helao/deploy/hte/servers/gamry/dtaq.py:63` |
 | `unknown2`, `unknown3` | float | list[float] | unknown (dynamic) | unnamed Gamry columns; `OCV` only | `helao/deploy/hte/servers/gamry/dtaq.py:196-197` |
 
-Column set per technique (from `dtaq.py`): `LSV` `t_s`, `Ewe_V`, `Vu`, `I_A`, `Vsig`, `Ach_V`, `IERange`, `Overload_HEX`, `StopTest`, `unknown1` (`:53-64`); `CA` and `CP` the same (`:92-103`, `:124-135`); `CV` the same with `Cycle` before `unknown1` (`:156-168`); `OCV` `t_s`, `Ewe_V`, `Vm`, `Vsig`, `Ach_V`, `Overload_HEX`, `StopTest`, `unknown1-3` (`:187-198`); `RCA` `t_s`, `Ewe_V`, `Vu`, `I_A`, `Vsig`, `Ach_V`, `IERange`, `Overload_HEX`, `unknown1` (`:207-217`).
+Column set per technique (from `dtaq.py`): `LSV` `t_s`, `Ewe_V`, `Vu`, `I_A`, `Vsig`, `Ach_V`, `IERange`, `Overload_HEX`, `StopTest`, `unknown1` (`:53-64`); `CA` and `CP` `t_s`, `Ewe_V`, `Vu`, `I_A`, `Q_C`, `Vsig`, `Ach_V`, `IERange`, `Overload_HEX`, `StopTest` (`:93-102`, `:125-134`); `CV` the `LSV` set with `Cycle` before `unknown1` (`:156-168`); `OCV` `t_s`, `Ewe_V`, `Vm`, `Vsig`, `Ach_V`, `Overload_HEX`, `StopTest`, `unknown1-3` (`:187-198`); `RCA` `t_s`, `Ewe_V`, `Vu`, `I_A`, `Vsig`, `Ach_V`, `IERange`, `Overload_HEX`, `unknown1` (`:207-217`).
 
 Action results (in `-act.json`):
 
 | key | in | type | structure | meaning | set at |
 |---|---|---|---|---|---|
-| `t_s__mean_final` | `action_params` | float \| null | scalar | `nanmean` of the last 5 `t_s` samples; present only when the run produced `t_s`; NaN is written as `null` by the orjson record writer (`helao/helpers/meta_io.py:60`) | `helao/deploy/hte/servers/gamry/gamry_server2.py:393` |
-| `Ewe_V__mean_final` | `action_params` | float \| null | scalar | same for `Ewe_V` | `helao/deploy/hte/servers/gamry/gamry_server2.py:393` |
-| `I_A__mean_final` | `action_params` | float \| null | scalar | same for `I_A`; absent for `run_OCV` (no `I_A` column) | `helao/deploy/hte/servers/gamry/gamry_server2.py:393` |
-| `has_bubble` | `action_params` | bool | scalar | `run_OCV` only: `bubble_detection` result using the `RSD_threshold`, `simple_threshold`, `signal_change_threshold`, `amplitude_threshold` params (default `1` each) | `helao/deploy/hte/servers/gamry/gamry_server2.py:408` |
+| `t_s__mean_final` | `action_output` | float \| null | scalar | `nanmean` of the last 5 `t_s` samples; present only when the run produced `t_s`; NaN is written as `null` by the orjson record writer (`helao/helpers/meta_io.py:60`) | `helao/deploy/hte/servers/gamry/gamry_server2.py:393` |
+| `Ewe_V__mean_final` | `action_output` | float \| null | scalar | same for `Ewe_V` | `helao/deploy/hte/servers/gamry/gamry_server2.py:393` |
+| `I_A__mean_final` | `action_output` | float \| null | scalar | same for `I_A`; absent for `run_OCV` (no `I_A` column) | `helao/deploy/hte/servers/gamry/gamry_server2.py:393` |
+| `has_bubble` | `action_output` | bool | scalar | `run_OCV` only: `bubble_detection` result using the `RSD_threshold`, `simple_threshold`, `signal_change_threshold`, `amplitude_threshold` params (default `1` each) | `helao/deploy/hte/servers/gamry/gamry_server2.py:408` |
 | `AcqPointsPerCycle` | `action_params` | int | scalar | `run_RCA` only: `round((Tinit__s + Tstep__s) / AcqInterval__s)` | `helao/deploy/hte/servers/gamry/gamry_server2.py:1147` |
 | `SignalArray__V` | `action_params` | float | list[float] | `run_RCA` only: `Vinit__V` while `i * AcqInterval__s <= Tinit__s`, else `Vstep__V`, one entry per point of a cycle | `helao/deploy/hte/servers/gamry/gamry_server2.py:1148` |
 
@@ -122,5 +123,6 @@ No data files or action results (`/stop_private`, `/gamry_state`, `/gamry_is_ope
 
 ## Notes
 
+- `CA` and `CP` data written by a station that has not pulled the `Q_C` fix (hte, 2026-12-07) is labelled one column off: `dtaq.py` left out the `Q` column `GamryDtaqChrono.Cook` returns after `Im` (Toolkit Reference Manual). In those files `Vsig` holds Q (C), `Ach_V` holds Vsig, `IERange` holds Ach, `Overload_HEX` holds IERange, `StopTest` holds the overload code, and `unknown1` holds StopTest.
 - `gamry_dyn_endpoints` writes `server_params["allow_concurrent_actions"] = False` at startup (`gamry_server2.py:682`). The server sets this itself; a config value is overwritten.
 - `driver.py:89` stores `grounded` as `int(...)`, while `driver.py:259` re-reads the raw value for `SetGround`. Both come from the same key.
