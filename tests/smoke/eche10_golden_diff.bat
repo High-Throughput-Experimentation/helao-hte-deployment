@@ -5,6 +5,9 @@ REM Station golden diff for eche10: the legacy-layout run on the freeze
 REM branch against the same sequence on the unified-layout branch under test.
 REM Steps 1 and 6 of docs\superpowers\notes\2026-08-15-B5-station-gate-runbook.md.
 REM
+REM Inside the repo it activates the helao env itself (activate_helao.bat at the
+REM repo root), so it runs from a plain cmd; bare python is then the env interpreter.
+REM
 REM Usage:
 REM   eche10_golden_diff.bat capture pre  SEQNAME [goldens]
 REM   eche10_golden_diff.bat capture post SEQNAME [goldens]
@@ -45,6 +48,12 @@ set "ROOT=C:\INST_hlo\DATA"
 set "PREFIX=eche10"
 set "DEFAULT_GOLDENS=C:\INST_hlo_goldens\eche10"
 
+REM a copy outside the repo (workflow step a) has no activate script; capture then
+REM needs only a python on PATH (standard library only).
+if exist "%~dp0..\..\..\..\..\activate_helao.bat" (
+  call "%~dp0..\..\..\..\..\activate_helao.bat" || exit /b 2
+)
+
 if /I "%~1"=="capture" goto :do_capture
 if /I "%~1"=="diff" goto :do_diff
 goto :usage
@@ -83,10 +92,8 @@ if not exist "%GOLDENS%" mkdir "%GOLDENS%"
 set "OUT=%GOLDENS%\%WHICH%"
 set "CAPLOG=%GOLDENS%\capture_%WHICH%.txt"
 
-REM NOTE: `conda` is conda.bat on Windows -- every conda call MUST be prefixed
-REM with `call`, else this batch terminates when conda.bat returns.
 echo [golden] capturing %SEQ% from %ROOT% -^> %OUT%
-call conda run -n helao python "%~dp0station_golden_capture.py" --root "%ROOT%" --seq "%SEQ%" --out "%OUT%" --config-prefix %PREFIX% > "%CAPLOG%" 2>&1
+python "%~dp0station_golden_capture.py" --root "%ROOT%" --seq "%SEQ%" --out "%OUT%" --config-prefix %PREFIX% > "%CAPLOG%" 2>&1
 set "CAPTURE_RC=!errorlevel!"
 type "%CAPLOG%"
 echo.
@@ -120,7 +127,7 @@ REM repo root = five levels up from this script (helao\deploy\hte\tests\smoke\)
 pushd "%~dp0..\..\..\..\.." || exit /b 2
 
 set "HELPLOG=%GOLDENS%\parity_help.txt"
-call conda run -n helao python -m harness.parity --help > "%HELPLOG%" 2>&1
+python -m harness.parity --help > "%HELPLOG%" 2>&1
 findstr /C:"--remap-legacy-layout" "%HELPLOG%" >nul
 if errorlevel 1 (
   popd
@@ -135,7 +142,7 @@ for %%D in (RUNS_FINISHED RUNS_SYNCED RUNS_NOSYNC RUNS_DIAG) do if exist "%GOLDE
 echo [golden] running parity diff !REMAP!
 REM a stale report from an earlier run must not pass for this run's
 if exist "%GOLDENS%\parity-report.json" del /q "%GOLDENS%\parity-report.json"
-call conda run -n helao python -m harness.parity --golden "%GOLDENS%\pre" --candidate "%GOLDENS%\post" --report "%GOLDENS%\parity-report.json" !REMAP! > "%GOLDENS%\parity_stdout.txt" 2>&1
+python -m harness.parity --golden "%GOLDENS%\pre" --candidate "%GOLDENS%\post" --report "%GOLDENS%\parity-report.json" !REMAP! > "%GOLDENS%\parity_stdout.txt" 2>&1
 set "PARITY_RC=!errorlevel!"
 popd
 type "%GOLDENS%\parity_stdout.txt"
