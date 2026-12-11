@@ -20,6 +20,7 @@ from helao.ui.bokeh.theme import SECTION_MARGIN, stretch_section
 from helao.ui.bokeh.vis import Vis
 from helao.ui.bokeh.vis_subscriber import ActionVisualizer
 from helao.helpers.dispatcher import private_dispatcher
+from helao.helpers.tls import http_url
 
 VALID_DATA_STATUS = (
     None,
@@ -143,7 +144,7 @@ class C_vis(ActionVisualizer):
         self.plot_prev.xaxis.axis_label = "Wavelength (nm)"
         self.plot_prev.yaxis.axis_label = "Transmittance (counts/sec)"
         # combine all sublayouts into a single one
-        docs_url = f"http://{self.host}:{self.port}/docs#/"
+        docs_url = http_url(self.host, self.port, "/docs#/")
         server_link = f'<a href="{docs_url}" target="_blank">\'{self.serv_key}\'</a>'
         headerbar = f"<b>Spectrometer Visualizer module for server {server_link}</b>"
         self.layout = layout(

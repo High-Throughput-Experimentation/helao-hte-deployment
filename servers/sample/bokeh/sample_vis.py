@@ -25,6 +25,7 @@ from helao.ui.bokeh.vis import Vis
 from helao.ui.bokeh.vis_subscriber import ActionVisualizer
 from helao.helpers.dispatcher import async_private_dispatcher
 from helao.helpers.ws_utils import WireDecodeError, wire_loads
+from helao.helpers.tls import client_context, http_url
 
 valid_data_status = (
     None,
@@ -172,13 +173,14 @@ class C_vis(ActionVisualizer):
         )
         self.inheritance_select = self.inheritance_selector_group.active
 
+        docs_url = http_url(self.host, self.port, "/docs#/")
         # combine all sublayouts into a single one
         self.layout = layout(
             [
                 [
                     Spacer(width=20),
                     Div(
-                        text=f'<b>Sample Visualizer module for server <a href="http://{self.host}:{self.port}/docs#/" target="_blank">\'{self.serv_key}\'</a></b>',
+                        text=f'<b>Sample Visualizer module for server <a href="{docs_url}" target="_blank">\'{self.serv_key}\'</a></b>',
                         sizing_mode="stretch_width",
                         height=15,
                     ),
@@ -330,7 +332,8 @@ class C_vis(ActionVisualizer):
         retry_limit = 5
         for _ in range(retry_limit):
             try:
-                async with websockets.connect(self.data_url) as ws:
+                ctx = client_context() if self.data_url.startswith("wss:") else None
+                async with websockets.connect(self.data_url, ssl=ctx) as ws:
                     self.IOloop_data_run = True
                     while self.IOloop_data_run:
                         try:
