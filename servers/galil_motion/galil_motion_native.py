@@ -872,7 +872,7 @@ class NativeGalilMotion(HelaoDriver):
             return "error"
 
     # --- switch-checked referencing ---------------------------------------
-    def _mg(self, operand: str) -> float:
+    async def _mg(self, operand: str) -> float:
         """Read one numeric controller operand (``MG _XXA``).
 
         A rejected or unparsable reply is retried up to ``_MG_ATTEMPTS``
@@ -895,10 +895,10 @@ class NativeGalilMotion(HelaoDriver):
                 LOGGER.warning(
                     f"MG {operand} attempt {attempt} failed (TC1={tc!r}): {exc}; retrying"
                 )
-                time.sleep(_MG_RETRY_S)
+                await asyncio.sleep(_MG_RETRY_S)
         raise AssertionError("unreachable")
 
-    def query_axis_switches(self, axls: list) -> dict:
+    async def query_axis_switches(self, axls: list) -> dict:
         """Limit/home switch inputs, motion flag and stop code per axis letter.
 
         ``forward_limit``/``reverse_limit`` are True when the switch is tripped,
@@ -910,12 +910,12 @@ class NativeGalilMotion(HelaoDriver):
         tripped = self.config_dict.get("limit_tripped_level", 0)
         out = {}
         for axl in axls:
-            sc = int(self._mg(f"_SC{axl}"))
+            sc = int(await self._mg(f"_SC{axl}"))
             out[axl] = {
-                "forward_limit": int(self._mg(f"_LF{axl}")) == tripped,
-                "reverse_limit": int(self._mg(f"_LR{axl}")) == tripped,
-                "home": int(self._mg(f"_HM{axl}")),
-                "moving": int(self._mg(f"_BG{axl}")) == 1,
+                "forward_limit": int(await self._mg(f"_LF{axl}")) == tripped,
+                "reverse_limit": int(await self._mg(f"_LR{axl}")) == tripped,
+                "home": int(await self._mg(f"_HM{axl}")),
+                "moving": int(await self._mg(f"_BG{axl}")) == 1,
                 "stop_code": sc,
                 "stop_reason": _STOP_CODES.get(sc, "unknown stop code"),
             }
@@ -930,7 +930,8 @@ class NativeGalilMotion(HelaoDriver):
         while True:
             if self._is_estopped():
                 return "estop"
-            if all(int(self._mg(f"_BG{axl}")) == 0 for axl in axls):
+            moving = [int(await self._mg(f"_BG{axl}")) for axl in axls]
+            if not any(moving):
                 return "done"
             if time.time() - tstart > deadline_s:
                 for axl in axls:
@@ -982,7 +983,7 @@ class NativeGalilMotion(HelaoDriver):
                 for axl in started:
                     codes[axl] = code
                 return codes
-        states = self.query_axis_switches(list(cmds))
+        states = await self.query_axis_switches(list(cmds))
         for axl in started:
             state = states[axl]
             record["axes"][axl] = state
@@ -1072,11 +1073,28 @@ class NativeGalilMotion(HelaoDriver):
             return result
 
         self.motor_busy = True
+
+        def halt() -> None:
+            for axl in axls:
+                try:
+                    self._channel.command(f"ST{axl}")
+                except Exception:
+                    LOGGER.error(f"ST{axl} after the failure was rejected too")
+
         try:
             try:
                 codes = await self._setaxisref_switches(
                     axls, LimitSide(approach), backoff_mm, slow_speed, result
                 )
+            except asyncio.CancelledError:
+                # A cancelled request stops polling, but a jog keeps running
+                # until it reaches a limit switch: halt before unwinding.
+                LOGGER.warning(
+                    "switch-checked referencing cancelled; halting axes "
+                    f"{axls}; axes already zeroed: {result['zeroed']}"
+                )
+                halt()
+                raise
             except Exception as exc:
                 # A controller error must still end the action: raised out of
                 # the route it leaves the action active and every later request
@@ -1087,11 +1105,7 @@ class NativeGalilMotion(HelaoDriver):
                     f"{result['zeroed']}",
                     exc_info=True,
                 )
-                for axl in axls:
-                    try:
-                        self._channel.command(f"ST{axl}")
-                    except Exception:
-                        LOGGER.error(f"ST{axl} after the failure was rejected too")
+                halt()
                 result["error"] = f"{type(exc).__name__}: {exc}"
                 result["err_code"] = [ErrorCodes.motor for _ in axis]
                 return result
@@ -1099,7 +1113,7 @@ class NativeGalilMotion(HelaoDriver):
             # Read-back only: the sequence has finished (and, on success, the
             # axes are zeroed), so a failed read must not turn it into an error.
             try:
-                result["switches_after"] = self.query_axis_switches(axls)
+                result["switches_after"] = await self.query_axis_switches(axls)
                 _ = await self.query_axis_position(axis=axis)
             except Exception as exc:
                 LOGGER.warning(
@@ -1129,7 +1143,7 @@ class NativeGalilMotion(HelaoDriver):
         axis_zero = self.config_dict.get("axis_zero", {})
         log = result["phases"]
 
-        before = self.query_axis_switches(axls)
+        before = await self.query_axis_switches(axls)
         result["switches_before"] = before
         LOGGER.info(f"switch-checked referencing, switches before: {before}")
 

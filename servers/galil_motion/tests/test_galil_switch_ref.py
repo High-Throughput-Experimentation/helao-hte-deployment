@@ -416,3 +416,45 @@ def test_the_limit_seek_deadline_follows_axis_travel_mm():
     assert out["err_code"] == [ErrorCodes.timeout]
     assert out["phases"][-1]["phase"] == "seek reverse limit"
     assert not any(c.startswith("DP") for c in sim.commands)
+
+
+def test_a_status_read_retry_does_not_block_the_event_loop(monkeypatch):
+    monkeypatch.setattr(galil_motion_native, "_MG_RETRY_S", 0.05)
+    sim = FlakyReads("MG _BGA", fails=2, busy_polls=1)
+    d = _drv(sim)
+    ticks = []
+
+    async def ticker():
+        while True:
+            ticks.append(1)
+            await asyncio.sleep(0.005)
+
+    async def run():
+        t = asyncio.create_task(ticker())
+        out = await d.setaxisref_switches()
+        t.cancel()
+        return out
+
+    out = asyncio.run(run())
+    assert out["err_code"] == [ErrorCodes.none]
+    # Two 50 ms retry waits: a blocking sleep would leave the ticker at ~1.
+    assert len(ticks) >= 10
+
+
+def test_a_cancelled_request_halts_the_axes():
+    sim = SimController(busy_polls=10**9)
+    d = _drv(sim, dict(CFG, timeout=600))
+
+    async def run():
+        task = asyncio.create_task(d.setaxisref_switches())
+        while not any(c.startswith("BG") for c in sim.commands):
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+    assert sim.commands[-1] == "STA"
+    assert not any(c.startswith("DP") for c in sim.commands)
+    assert d.motor_busy is False
