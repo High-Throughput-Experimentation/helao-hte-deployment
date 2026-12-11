@@ -85,6 +85,12 @@ _STOP_CODES = {
     10: "stopped after homing (HM) or finding the index (FI)",
 }
 _SWITCH_REF_POLL_S = 0.25
+# A status read (``MG _XXA``) is tried this many times before it counts as
+# failed. The HISPEC2 DMC4143 has answered occasional valid reads with ``?``
+# (TP, MG _SCA, MG _BGA, 2026-12-11); a read changes nothing on the
+# controller, so trying it again is safe.
+_MG_ATTEMPTS = 3
+_MG_RETRY_S = 0.05
 
 
 def _move_deadline(t_axes: list, margin: float, ceiling: float):
@@ -867,8 +873,30 @@ class NativeGalilMotion(HelaoDriver):
 
     # --- switch-checked referencing ---------------------------------------
     def _mg(self, operand: str) -> float:
-        """Read one numeric controller operand (``MG _XXA``)."""
-        return float(self._channel.command(f"MG {operand}"))
+        """Read one numeric controller operand (``MG _XXA``).
+
+        A rejected or unparsable reply is retried up to ``_MG_ATTEMPTS``
+        times. ``TC1`` is read and logged after each failure, because a bare
+        ``?`` says nothing about its cause.
+
+        Raises:
+            GalilChannelError: When every attempt fails; the message carries
+                the last ``TC1`` reading.
+        """
+        for attempt in range(1, _MG_ATTEMPTS + 1):
+            try:
+                return float(self._channel.command(f"MG {operand}"))
+            except Exception as exc:
+                tc = self._read_error_code()
+                if attempt == _MG_ATTEMPTS:
+                    raise GalilChannelError(
+                        f"MG {operand} failed {attempt} times, last TC1={tc!r}: {exc}"
+                    ) from exc
+                LOGGER.warning(
+                    f"MG {operand} attempt {attempt} failed (TC1={tc!r}): {exc}; retrying"
+                )
+                time.sleep(_MG_RETRY_S)
+        raise AssertionError("unreachable")
 
     def query_axis_switches(self, axls: list) -> dict:
         """Limit/home switch inputs, motion flag and stop code per axis letter.
@@ -992,7 +1020,9 @@ class NativeGalilMotion(HelaoDriver):
         Returns:
             ``"error"`` when the controller is disabled, otherwise a dict with
             per-axis ``err_code``, the phase log and the switch states before and
-            after.
+            after. If a controller command raises mid-sequence, the axes are
+            halted (``ST``), every ``err_code`` is ``motor`` and ``error`` holds
+            the exception text.
         """
         if not self.galil_enabled:
             return "error"
@@ -1031,6 +1061,19 @@ class NativeGalilMotion(HelaoDriver):
             result["err_code"] = [codes.get(axl, ErrorCodes.none) for axl in axls]
             result["switches_after"] = self.query_axis_switches(axls)
             _ = await self.query_axis_position(axis=axis)
+            return result
+        except Exception as exc:
+            # A controller error must still end the action: raised out of the
+            # route it leaves the action active and every later request queued
+            # behind it. A jog keeps running after its poll fails, so halt.
+            LOGGER.error("switch-checked referencing failed", exc_info=True)
+            for axl in axls:
+                try:
+                    self._channel.command(f"ST{axl}")
+                except Exception:
+                    LOGGER.error(f"ST{axl} after the failure was rejected too")
+            result["error"] = f"{type(exc).__name__}: {exc}"
+            result["err_code"] = [ErrorCodes.motor for _ in axis]
             return result
         finally:
             self.motor_busy = False

@@ -245,6 +245,48 @@ def test_rejected_begin_is_a_motor_error():
     assert not any(c.startswith("DP") for c in sim.commands)
 
 
+class FlakyReads(SimController):
+    """Answers ``?`` to the first ``fails`` matching status reads."""
+
+    def __init__(self, read: str, fails: int, **kw):
+        super().__init__(**kw)
+        self.read, self.fails = read, fails
+
+    def command(self, cmd):
+        if cmd == self.read and self.fails > 0:
+            self.fails -= 1
+            self.commands.append(cmd)
+            raise RuntimeError("question mark returned by controller")
+        return super().command(cmd)
+
+
+@pytest.fixture
+def _no_retry_sleep(monkeypatch):
+    monkeypatch.setattr(galil_motion_native, "_MG_RETRY_S", 0.0)
+
+
+def test_a_rejected_status_read_is_retried(_no_retry_sleep):
+    sim = FlakyReads("MG _BGA", fails=2, busy_polls=1)
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.none]
+    assert "error" not in out
+    assert sim.commands.count("TC1") == 2
+    assert "DPA=0" in sim.commands
+
+
+def test_a_read_that_keeps_failing_halts_and_ends_with_an_error(_no_retry_sleep):
+    sim = FlakyReads("MG _BGA", fails=10**9)
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.motor]
+    assert "MG _BGA failed 3 times" in out["error"]
+    assert sim.commands.count("MG _BGA") == 3
+    assert sim.commands[-1] == "STA"
+    assert not any(c.startswith("DP") for c in sim.commands)
+    assert d.motor_busy is False
+
+
 def test_zero_axis_zero_skips_the_move():
     sim = SimController()
     d = _drv(sim, dict(CFG, axis_zero={"A": 0.0}))
