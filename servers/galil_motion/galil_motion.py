@@ -156,7 +156,7 @@ async def galil_dyn_endpoints(app: ActionHost):
                 backoff_mm: float = 2.0,
                 slow_home_speed_count_sec: int = 1000,
             ):
-                """Establish the xy reference using the limit and home switches.
+                """Reference every linear axis using the limit and home switches.
 
                 Each linear axis jogs onto ``approach_limit``, homes fast, backs
                 off ``backoff_mm`` toward that limit, homes slowly, moves by

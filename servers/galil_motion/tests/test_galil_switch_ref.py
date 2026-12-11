@@ -335,3 +335,84 @@ def test_disabled_controller_returns_error():
     cfg.pop("galil_ip_str")
     d = _drv(sim, cfg)
     assert asyncio.run(d.setaxisref_switches()) == "error"
+
+
+class FailsAfterZero(SimController):
+    """Accepts the whole sequence, then answers ``?`` to every read after DP."""
+
+    def command(self, cmd):
+        if cmd.startswith("MG ") and any(c.startswith("DP") for c in self.commands):
+            self.commands.append(cmd)
+            raise RuntimeError("question mark returned by controller")
+        return super().command(cmd)
+
+
+def test_a_failed_read_back_after_zeroing_is_not_a_motor_error(_no_retry_sleep):
+    sim = FailsAfterZero()
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.none]
+    assert out["zeroed"] == ["A"]
+    assert out["error"].startswith("read-back:")
+    assert out["switches_after"] is None
+    assert d.motor_busy is False
+
+
+def test_a_rejected_zero_reports_which_axes_were_already_zeroed():
+    class RejectsDPB(SimController):
+        def command(self, cmd):
+            if cmd == "DPB=0":
+                self.commands.append(cmd)
+                raise RuntimeError("question mark returned by controller")
+            return super().command(cmd)
+
+    sim = RejectsDPB(axes="AB")
+    cfg = dict(
+        CFG,
+        axis_id={"x": "A", "y": "B"},
+        count_to_mm={"A": 0.001, "B": 0.001},
+        axis_zero={"A": 5.0, "B": 5.0},
+    )
+    d = _drv(sim, cfg)
+    out = asyncio.run(d.setaxisref_switches())
+    assert out["err_code"] == [ErrorCodes.motor, ErrorCodes.motor]
+    assert out["zeroed"] == ["A"]
+    assert "DPA=0" in sim.commands and "STB" in sim.commands
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"slow_speed": 0},
+        {"slow_speed": 0.5},
+        {"slow_speed": -5},
+        {"backoff_mm": 0.0},
+        {"backoff_mm": -2.0},
+    ],
+)
+def test_non_positive_slow_speed_or_backoff_is_refused_without_moving(kwargs):
+    sim = SimController()
+    d = _drv(sim)
+    out = asyncio.run(d.setaxisref_switches(**kwargs))
+    assert out["err_code"] == [ErrorCodes.cmd_error]
+    assert _moves(sim) == []
+    assert d.motor_busy is False
+
+
+def test_the_limit_seek_deadline_follows_axis_travel_mm():
+    """A seek that never reaches the limit times out after the travel time.
+
+    10 um of travel at 10000 counts/s is about a millisecond; the flat
+    ``timeout`` is ten minutes, so the run only finishes in time if the
+    deadline comes from ``axis_travel_mm``.
+    """
+    sim = SimController(busy_polls=10**9)
+    d = _drv(sim, dict(CFG, timeout=600, timeout_margin=0, axis_travel_mm={"x": 0.01}))
+
+    async def run():
+        return await asyncio.wait_for(d.setaxisref_switches(), timeout=5)
+
+    out = asyncio.run(run())
+    assert out["err_code"] == [ErrorCodes.timeout]
+    assert out["phases"][-1]["phase"] == "seek reverse limit"
+    assert not any(c.startswith("DP") for c in sim.commands)
