@@ -32,6 +32,13 @@ sequence_params:
   gamrychannelsend: 0
 run_type: echeuvis
 root: C:\INST_hlo\DATA
+# Mutual TLS on every LAN listener (docs/tls.md in the helao-async repo). The
+# launch refuses to start until these files exist and the cert's SANs cover
+# hte-eche-10.htejcap.caltech.edu. Restrict the key file with icacls.
+tls:
+  ca: C:\helao_pki\ca.pem
+  cert: C:\helao_pki\hte-eche-10.pem
+  key: C:\helao_pki\hte-eche-10.key
 servers:
   ORCH:
     host: hte-eche-10.htejcap.caltech.edu
