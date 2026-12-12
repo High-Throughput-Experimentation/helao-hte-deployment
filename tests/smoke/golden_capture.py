@@ -68,6 +68,7 @@ from helao.helpers.config_loader import read_config
 from helao.helpers.dispatcher import async_action_dispatcher
 from helao.helpers.meta_io import meta_glob
 from helao.helpers.premodels import Action
+from helao.helpers.tls import http_url, requests_kwargs
 from helao.hexagon.domain.naming import DATA_SUFFIX
 
 # async_action_dispatcher's RPC-first path opens a zmq.asyncio socket, which
@@ -161,7 +162,9 @@ def verify_device_open(host: str, port: int) -> None:
     (gamry_is_open, gamry_state, shutdown, get_status) are unprefixed.
     """
     try:
-        r = requests.post(f"http://{host}:{port}/gamry_is_open", timeout=10)
+        r = requests.post(
+            http_url(host, port, "/gamry_is_open"), timeout=10, **requests_kwargs()
+        )
         is_open = r.status_code == 200 and bool(r.json())
     except (requests.RequestException, ValueError):
         is_open = False
@@ -178,10 +181,11 @@ def verify_device_open(host: str, port: int) -> None:
 def run_ocv_action(host: str, port: int, tval_s: float, acq_s: float) -> dict:
     """POST /PSTAT/run_OCV and return the dispatch response (does not block)."""
     r = requests.post(
-        f"http://{host}:{port}/PSTAT/run_OCV",
+        http_url(host, port, "/PSTAT/run_OCV"),
         params={"Tval__s": tval_s, "AcqInterval__s": acq_s},
         json={"fast_samples_in": []},
         timeout=60,
+        **requests_kwargs(),
     )
     r.raise_for_status()
     return r.json()

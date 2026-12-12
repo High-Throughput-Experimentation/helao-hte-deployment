@@ -210,11 +210,15 @@ def start_host(root: str):
 
 def measure(measurement, page) -> None:
     """Load the aligner document and assert it built and was themed."""
+    from helao.helpers.tls import http_url
     from helao.ui.shared.palette import PAGE_BG
     from helao.core.tests.browser_parity.probe import to_srgb
 
+    # TLS: Playwright client certs not wired; run against TLS-off configs.
     page.goto(
-        f"http://127.0.0.1:{ALIGNER_PORT}/Aligner", wait_until="load", timeout=60000
+        http_url("127.0.0.1", ALIGNER_PORT, "/Aligner"),
+        wait_until="load",
+        timeout=60000,
     )
     page.wait_for_timeout(SETTLE_MS)
 

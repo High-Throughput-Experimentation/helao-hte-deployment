@@ -69,6 +69,7 @@ from harness import HARNESS_VERSION
 from harness.capture import assert_fresh, wait_for_server
 from harness.manifest import ProvenanceManifest
 from harness.treepass import PARITY_TOPS
+from helao.helpers.tls import http_url, requests_kwargs
 from helao.deploy.hte.tests.smoke.golden_capture import (
     _act_status_map,
     _run_artifacts,
@@ -181,7 +182,9 @@ def verify_device_open(host: str, port: int) -> None:
     is not connected, "ok"/"busy" once the TCP connection is open.
     """
     try:
-        r = requests.post(f"http://{host}:{port}/get_status", timeout=10)
+        r = requests.post(
+            http_url(host, port, "/get_status"), timeout=10, **requests_kwargs()
+        )
         driver_status = r.json().get("_driver_status") if r.status_code == 200 else None
     except (requests.RequestException, ValueError):
         driver_status = None
