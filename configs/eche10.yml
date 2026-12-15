@@ -39,6 +39,7 @@ tls:
   ca: C:\helao_pki\ca.pem
   cert: C:\helao_pki\hte-eche-10.pem
   key: C:\helao_pki\hte-eche-10.key
+  hub_proxy: https://hte-note-01.caltech.edu/services/helao
 servers:
   ORCH:
     host: hte-eche-10.htejcap.caltech.edu
