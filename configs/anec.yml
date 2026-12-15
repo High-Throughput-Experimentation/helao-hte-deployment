@@ -20,6 +20,7 @@ tls:
   ca: C:\helao_pki\ca.pem
   cert: C:\helao_pki\hte-anec-03.pem
   key: C:\helao_pki\hte-anec-03.key
+  hub_proxy: https://hte-note-01.caltech.edu/services/helao
 servers:
   ORCH:
     host: hte-anec-03.htejcap.caltech.edu
