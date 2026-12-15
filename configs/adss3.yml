@@ -31,6 +31,13 @@ sequence_params:
   gamrychannelsend: -1
 run_type: adss
 root: C:\INST_hlo\DATA
+# Mutual TLS on every LAN listener (docs/tls.md in the helao-async repo). The
+# launch refuses to start until these files exist and the cert's SANs cover
+# hte-adss-03.htejcap.caltech.edu. Restrict the key file with icacls.
+tls:
+  ca: C:\helao_pki\ca.pem
+  cert: C:\helao_pki\hte-adss-03.pem
+  key: C:\helao_pki\hte-adss-03.key
 servers:
   ORCH:
     host: hte-adss-03.htejcap.caltech.edu
