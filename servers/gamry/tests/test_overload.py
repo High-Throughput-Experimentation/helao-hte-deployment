@@ -33,9 +33,16 @@ def test_rail_wins_over_warning_bits():
 
 def test_each_category():
     assert category(0x1FFE) == "I range warning"  # bit 0
-    assert category(0x1FFB) == "high-range flag"  # bit 2
-    assert category(0x17FF) == "high-range flag"  # bit 11
+    assert category(0x1BF3) == "I at rail"  # status bits do not hide it
     assert category(0x1FEF) == "other"  # bit 4
+
+
+def test_status_bits_alone_are_not_overload():
+    # ecms3 CA at IERange 9-11, front-panel overload light off: most points
+    # read 0x1FF3 (bits 2, 3) or 0x17F3 (bits 2, 3, 11).
+    for code in (0x1FF3, 0x1FFB, 0x17F3, 0x17FF):
+        assert category(code) is None
+    assert not any(m.any() for m in category_masks([0x1FF3, 0x17F3]).values())
 
 
 def test_missing_values_have_no_category():

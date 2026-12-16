@@ -10,12 +10,15 @@ provisional:
 
 * bit 10 cleared (with bits 0 and 1): ``|I|`` is exactly on the range rail.
 * bits 0, 1 alone: frequent, well below the rail.
-* bits 2, 3, 11: seen at IERange 9-10 (mA currents).
+* bits 2, 3, 11: status, not overload. ecms3 CA data (234 files, Nov-Dec
+  2026) clears them on most points at IERange 9-11 with ``|I|`` at most half
+  the range rail, while the front-panel overload light stays off. They are
+  ignored (:data:`STATUS_BITS`); marking them put a marker on every CA point.
 
 Markers carry the raw hex, so a wrong name never hides the code.
 """
 
-__all__ = ["CATEGORIES", "category", "category_masks", "cleared_bits"]
+__all__ = ["CATEGORIES", "STATUS_BITS", "category", "category_masks", "cleared_bits"]
 
 import math
 
@@ -30,13 +33,18 @@ NORMAL = 0x1FFF
 #: index, 0) come from a column that is not the overload code at all.
 VALID_MIN = 0x1000
 
+#: Bits that clear during normal operation at high IERange; never a marker.
+STATUS_BITS = (2, 3, 11)
+
 #: Category -> (cleared bits that select it, marker colour), most severe first.
 #: A point with bits in several categories takes the first one.
 CATEGORIES = {
     "I at rail": ((10,), CONDITION_MARKERS[0]),
-    "high-range flag": ((2, 3, 11), CONDITION_MARKERS[1]),
     "I range warning": ((0, 1), CONDITION_MARKERS[2]),
-    "other": (tuple(range(13)), CONDITION_MARKERS[3]),
+    "other": (
+        tuple(b for b in range(13) if b not in STATUS_BITS),
+        CONDITION_MARKERS[3],
+    ),
 }
 
 
