@@ -17,7 +17,7 @@ returned ``ErrorCodes.none`` immediately without waiting on any queue.
 """
 
 import asyncio
-import logging
+from helao.helpers import helao_logging as logging
 import traceback
 from collections.abc import Callable
 from copy import deepcopy
@@ -25,7 +25,7 @@ from typing import Optional
 
 from helao.core.error import ErrorCodes
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.make_logger(__file__) if logging.LOGGER is None else logging.LOGGER
 
 __all__ = ["NidaqmxPalTrigger", "NullPalTrigger"]
 

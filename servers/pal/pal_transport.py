@@ -18,7 +18,7 @@ deployment-tree import at module top -- mirrors
 """
 
 import asyncio
-import logging
+from helao.helpers import helao_logging as logging
 import os
 import subprocess
 import time
@@ -32,7 +32,7 @@ from helao.core.error import ErrorCodes
 _SSH_ATTEMPTS = 10
 _SSH_TIMEOUT = 5  # seconds per connect/banner/auth phase
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.make_logger(__file__) if logging.LOGGER is None else logging.LOGGER
 
 __all__ = ["LegacyPalTransport"]
 

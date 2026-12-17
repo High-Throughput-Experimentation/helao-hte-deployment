@@ -27,7 +27,7 @@ the ``next_empty_vial`` checker (so such a source was always rejected);
 ``_check_source`` here dispatches to ``_check_source_next_full`` instead.
 """
 
-import logging
+from helao.helpers import helao_logging as logging
 from copy import deepcopy
 from typing import Optional, Union
 
@@ -53,7 +53,7 @@ from helao.deploy.hte.servers.pal.models import (
 from helao.hexagon.domain.sample_state import SampleStateProtocol
 from helao.hexagon.domain.sample_volume import update_vol
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.make_logger(__file__) if logging.LOGGER is None else logging.LOGGER
 
 __all__ = ["PalReconciliation"]
 
