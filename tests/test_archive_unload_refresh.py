@@ -70,3 +70,15 @@ def test_unload_writes_back_the_db_copy(where):
     assert [(s.comment, s.volume_ml) for s in samples_in] == [("db row", 2.5)]
     assert SampleStatus.unloaded in samples_in[0].status
     assert db.written and all(s.comment == "db row" for s in db.written)
+
+
+def test_tray_load_persists_the_table():
+    """A tray load must reach archive.json, or a restart forgets the sample."""
+    archive, _ = _archive("tray")
+    archive.positions.trays_dict[1][1].vials[1] = False
+    saves = []
+    archive.write_config = lambda: saves.append(True)  # type: ignore
+    err, _ = asyncio.run(
+        archive.tray_load(tray=1, slot=1, vial=2, load_sample_in=_liquid(1.0, "x"))
+    )
+    assert err.value == "none" and saves

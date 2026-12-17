@@ -465,6 +465,8 @@ class Archive:
                                 vial=vial + 1, sample=load_samples_in[0]
                             )
                             position_found = True
+                            # persist now, else a restart reloads the old table
+                            self.write_config()
         if not position_found:
             LOGGER.info(
                 f"could not find tray {tray}, slot {slot}, vial {vial} in defined positions or set position is already occupied."
