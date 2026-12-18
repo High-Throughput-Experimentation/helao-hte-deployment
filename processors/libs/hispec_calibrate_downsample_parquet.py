@@ -8,7 +8,6 @@ the spectral time axis. Used by
 :mod:`helao.deploy.hte.processors.hispec_process_all`.
 """
 
-import json
 import os
 
 import matplotlib.pyplot as plt
@@ -189,8 +188,7 @@ def generate_interpolation_function(
 ) -> tuple:
     """Fit a :func:`sawtooth2` voltage waveform to the CV ``U(t)`` data.
 
-    Also writes the fitted parameters to ``interpolation.json`` and
-    optionally renders a comparison plot.
+    Optionally renders a comparison plot.
 
     Args:
         CV: DataFrame containing time, voltage and cycle columns.
@@ -260,17 +258,9 @@ def generate_interpolation_function(
         # save the plot as interpolation.png
         fig.savefig("interpolation.png")
 
-    interpolation = (amplitude_fit, period_fit, phase_fit, offset_fit)
-    interpol_write = {
-        "amplitude": amplitude_fit,
-        "period": period_fit,
-        "phase": phase_fit,
-        "offset": offset_fit,
-    }
-    # write to JSON
-    with open("interpolation.json", "w", encoding="utf-8") as f:
-        json.dump(interpol_write, f)
-    return interpolation
+    # interpolation.json used to be written here, into the process's working
+    # directory: shared by concurrent runs and read by nothing.
+    return (amplitude_fit, period_fit, phase_fit, offset_fit)
 
 
 def sawtooth2(time, amplitude, period, phase, offset):

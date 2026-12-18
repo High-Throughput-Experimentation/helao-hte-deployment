@@ -19,9 +19,9 @@ Dataset (directory `<data stem>.parquet`, or `<data stem>_<comment>.parquet` whe
 
 | field | type | structure | unit | meaning | written at |
 |---|---|---|---|---|---|
-| `t_s` | float | scalar per row | s | time of the spectrum since the first spectrum, averaged within a voltage bin and rounded to 3 decimals | `helao/helpers/hlo_data.py:409`, `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:615`, renamed at `helao/deploy/hte/processors/hispec_process_all.py:76` |
-| `U_V` | float | scalar per row | V | 1 mV voltage bin of the fitted sawtooth voltage, `round(Ewe_V / 0.001) * 0.001`; the `U (V)` index of the calibrated frame | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:603`, `:613`, inserted at `helao/deploy/hte/processors/hispec_process_all.py:74` |
-| `J_A` | float | scalar per row | A | CV current interpolated onto `t_s` with a smoothing spline | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:709`, renamed at `helao/deploy/hte/processors/hispec_process_all.py:78` |
+| `t_s` | float | scalar per row | s | time of the spectrum since the first spectrum, averaged within a voltage bin and rounded to 3 decimals | `helao/helpers/hlo_data.py:409`, `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:627`, renamed at `helao/deploy/hte/processors/hispec_process_all.py:76` |
+| `U_V` | float | scalar per row | V | 1 mV voltage bin of the fitted sawtooth voltage, `round(Ewe_V / 0.001) * 0.001`; the `U (V)` index of the calibrated frame | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:615`, `:625`, inserted at `helao/deploy/hte/processors/hispec_process_all.py:74` |
+| `J_A` | float | scalar per row | A | CV current interpolated onto `t_s` with a smoothing spline | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:720-722`, renamed at `helao/deploy/hte/processors/hispec_process_all.py:78` |
 | `wl_nm` | float | scalar per row | nm | wavelength of the spectrometer column (integer-valued: the bin floor); from the melted column labels | `helao/deploy/hte/processors/hispec_process_all.py:83-85` |
 | `intensity` | float | scalar per row | spectrometer counts (as stored in the source file) | mean spectrometer signal of that wavelength bin over the rows in the voltage bin | `helao/deploy/hte/processors/hispec_process_all.py:83` |
 | `__index_level_0__` | int | scalar per row | none | pandas index of the sorted frame, stored because it is not a range index | `helao/deploy/hte/processors/hispec_process_all.py:90` |
@@ -33,15 +33,9 @@ Partition values (directory names):
 | partition | type | meaning | written at |
 |---|---|---|---|
 | `cycle=<c>` | float, rendered by pyarrow as an integer when whole | CV cycle index of the spectrum from the fitted sawtooth interval table | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:425` |
-| `direction=<d>` | str | `anodic` or `cathodic` scan direction, with misclassified runs flipped | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:457`, `:459`, `:504` |
+| `direction=<d>` | str | `anodic` or `cathodic` scan direction, with misclassified runs flipped | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:456`, `:458`, `:503` |
 
 Registration in the record's `files` list: one new `FileInfo` per `part-*.parquet` found under the dataset (`helao/deploy/hte/processors/hispec_process_all.py:100-115`), a copy of the source entry with `file_type` `andor_spec_parquet__file` (`:105`), `file_name` the part path relative to the action directory with forward slashes (`<dataset>/cycle=<c>/direction=<d>/part-0.parquet`, `:106-112`), `nosync` false (`:113`, so uploaded) and `data_keys` the melted columns `t_s, U_V, J_A, cycle, direction, wl_nm, intensity` (`:114`). The original `andor_helao__file` entry is kept (`:121`). An action of another experiment leaves only the original entry. An exception (logged, `:117`) keeps any parts already appended in the loop at `:100-115`; one raised after `write_to_dataset` but before that loop leaves the dataset on disk unregistered (local only).
-
-Side file (local only, not registered): the calibration library writes `interpolation.json` into the process's current working directory, not the action directory, overwriting the previous one (`helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:262`):
-
-| file | format | name pattern | meaning | written at |
-|---|---|---|---|---|
-| `interpolation.json` | JSON object `{amplitude, period, phase, offset}`, floats | fixed name in the working directory | fitted sawtooth parameters of the CV voltage waveform | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:255-263` |
 
 ### `hlo_to_csv.PostProcess` (processor)
 
@@ -89,11 +83,11 @@ Inputs parsed: the in-memory experiment or sequence record (`MetaProcessor.meta`
 
 ### `libs/hispec_calibrate_downsample_parquet.py` (script)
 
-Library called by `hispec_process_all`; its pipeline entry `fully_read_and_calibrate_parquet` returns a DataFrame and writes a file only when `write_file=True` (`helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:835-840`). `hispec_process_all` passes `write_file=False` (`helao/deploy/hte/processors/hispec_process_all.py:61`), so through that caller the only file it writes is `interpolation.json` (documented above). The returned frame is the content of the dataset above. The `__main__` block (`:845-851`, hard-coded developer paths) calls it with `write_file=True`.
+Library called by `hispec_process_all`; its pipeline entry `fully_read_and_calibrate_parquet` returns a DataFrame and writes a file only when `write_file=True` (`helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:847-852`). `hispec_process_all` passes `write_file=False` (`helao/deploy/hte/processors/hispec_process_all.py:61`), so through that caller it writes no file. The returned frame is the content of the dataset above. The `__main__` block (`:857-863`, hard-coded developer paths) calls it with `write_file=True`.
 
 Inputs parsed: a CV DataFrame or `.hlo` path (`read_CV_hlo`, `:25`), columns `Ewe_V`, `t_s`, `cycle`, `I_A` by default; a spectra parquet with a `t_s` column and one column per wavelength (`read_spec_times_from_parquet`, `read_spectra_parquet`, `:130`, `:156`).
 
 | file | format | name pattern | meaning | written at |
 |---|---|---|---|---|
-| calibrated parquet | parquet, zstd, wide layout: `t (s)`, `J (A)`, `direction`, `cycle`, one column per wavelength, index `U (V)` | `<output_path>spectra_calibrated.parquet` (default `spectra_calibrated.parquet` in the working directory); only when `write_file=True` or via `__main__` | calibrated, 1 mV-downsampled spectra of a CV | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:840` |
-| `interpolation.png` | PNG | fixed name in the working directory; only when `plotbl=True` (not passed by `fully_read_and_calibrate_parquet`) | sawtooth fit against the CV voltage | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:252` |
+| calibrated parquet | parquet, zstd, wide layout: `t (s)`, `J (A)`, `direction`, `cycle`, one column per wavelength, index `U (V)` | `<output_path>spectra_calibrated.parquet` (default `spectra_calibrated.parquet` in the working directory); only when `write_file=True` or via `__main__` | calibrated, 1 mV-downsampled spectra of a CV | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:852` |
+| `interpolation.png` | PNG | fixed name in the working directory; only when `plotbl=True` (not passed by `fully_read_and_calibrate_parquet`) | sawtooth fit against the CV voltage | `helao/deploy/hte/processors/libs/hispec_calibrate_downsample_parquet.py:259` |
